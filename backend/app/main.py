@@ -1,10 +1,19 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
+from app.core.database import get_engine
 from app.modules.health.router import router as health_router
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield  # the app serves requests here
+    await get_engine().dispose()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="Nexus API")
+    app = FastAPI(title="Nexus API", lifespan=lifespan)
     app.include_router(health_router, prefix="/api/v1")
     return app
 
