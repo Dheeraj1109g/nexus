@@ -10,7 +10,7 @@ from app.modules.auth.router import router as auth_router
 async def lifespan(app: FastAPI):
     yield  # the app serves requests here
     await get_engine().dispose()
-
+    await get_redis().aclose()
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Nexus API", lifespan=lifespan)
@@ -18,5 +18,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix="/api/v1")
     return app
 
+    
 
 app = create_app() 
