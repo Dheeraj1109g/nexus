@@ -17,7 +17,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_USER: nexus
-          POSTGRES_PASSWORD: npg_7gOf4HhCScUo
+          POSTGRES_PASSWORD: ci-password
           POSTGRES_DB: nexus
         ports:
           - 5432:5432
@@ -35,7 +35,7 @@ jobs:
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql+asyncpg://neondb_owner:npg_7gOf4HhCScUo@ep-raspy-sound-bbittcck-pooler.c-15.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+      DATABASE_URL: postgresql+asyncpg://nexus:ci-password@127.0.0.1:5432/nexus
       REDIS_URL: redis://127.0.0.1:6379/0
       JWT_SECRET: 692048eb0ddcd6b7b82b4c64743a3be6aaf94bca087e889f38c278e4d8cfdfb0
 
