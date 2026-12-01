@@ -1,0 +1,23 @@
+from functools import lru_cache
+from pathlib import Path
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    jwt_secret: SecretStr = Field(min_length=32)
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    cookie_secure: bool = True
+    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
+
+    database_url: str  # required: fails if missing
+    redis_url: str = "redis://127.0.0.1:16379/0"
+    login_limit: int = 5
+    login_window_seconds: int = 60
+
+@lru_cache  # build once, then reuse
+def get_settings() -> Settings:
+    return Settings()
