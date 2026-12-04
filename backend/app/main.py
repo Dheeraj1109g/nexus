@@ -11,6 +11,8 @@ from app.modules.workspaces.members_router import router as members_router
 from app.modules.workspaces.router import router as workspaces_router
 from app.modules.tasks.tasks_router import router as tasks_router
 from app.modules.tasks.comments_router import router as comments_router
+from app.modules.messaging.router import router as channels_router
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
@@ -28,7 +30,8 @@ def create_app() -> FastAPI:
         projects_router,
         tasks_router,
         comments_router,
-    ):
+        channels_router,
+        ):
         app.include_router(router, prefix="/api/v1")
     return app
 
