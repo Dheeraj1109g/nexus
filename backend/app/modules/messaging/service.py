@@ -1,11 +1,11 @@
 import uuid
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.messaging.models import Channel, ChannelMember
+from app.modules.messaging.models import Channel, ChannelMember, Message
 
 
 class NameTaken(Exception):
@@ -60,3 +60,48 @@ async def join_channel(session: AsyncSession, workspace_id, user_id, channel_id)
     )
     await session.commit()
     return await get_channel(session, workspace_id, user_id, channel_id)
+
+class ChannelNotFound(Exception):
+    pass
+
+
+class NotMember(Exception):
+    pass
+
+
+class BadCursor(Exception):
+    pass
+
+
+async def _require_member(session: AsyncSession, workspace_id, user_id, channel_id):
+    channel = await get_channel(session, workspace_id, user_id, channel_id)
+    if channel is None:
+        raise ChannelNotFound
+    if not channel.is_member:
+        raise NotMember
+
+
+async def create_message(session: AsyncSession, workspace_id, user_id, channel_id, body: str):
+    await _require_member(session, workspace_id, user_id, channel_id)
+    message = Message(channel_id=channel_id, user_id=user_id, body=body)
+    session.add(message)
+    await session.commit()
+    await session.refresh(message)
+    return message
+
+
+async def list_messages(
+    session: AsyncSession, workspace_id, user_id, channel_id, limit: int, before
+):
+    await _require_member(session, workspace_id, user_id, channel_id)
+    query = select(Message).where(Message.channel_id == channel_id)
+    if before is not None:
+        cursor = await session.get(Message, before)
+        if cursor is None or cursor.channel_id != channel_id:
+            raise BadCursor
+        query = query.where(
+            tuple_(Message.created_at, Message.id)
+            < tuple_(cursor.created_at, cursor.id)
+        )
+    query = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit)
+    return (await session.scalars(query)).all()
