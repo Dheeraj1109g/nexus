@@ -34,6 +34,10 @@ class ChannelMember(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+    last_read_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    role: Mapped[str] = mapped_column(String(20), server_default="member")
 
 
 class Message(Base):

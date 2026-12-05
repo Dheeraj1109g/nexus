@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,6 +45,11 @@ class MemberResponse(BaseModel):
 
     id: uuid.UUID
     display_name: str
+    role: str
+
+
+class RoleChange(BaseModel):
+    role: Literal["admin", "member"]
 
 
 class ClientEvent(BaseModel):
@@ -51,3 +57,14 @@ class ClientEvent(BaseModel):
     typing: bool | None = None
 
     model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class ReadResponse(BaseModel):
+    last_read_at: datetime
+
+
+class UnreadResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    channel_id: uuid.UUID
+    unread: int
