@@ -46,7 +46,7 @@ async def channel_socket(
             return
 
     await websocket.accept()
-    await manager.connect(channel_id, websocket)
+    await manager.connect(channel_id, websocket, user_id)
     try:
         while True:
             try:
@@ -74,7 +74,7 @@ async def channel_socket(
                     ),
                 },
             )
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         manager.disconnect(channel_id, websocket)

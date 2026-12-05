@@ -41,14 +41,19 @@ async def unassign_tasks(session: AsyncSession, workspace_id: uuid.UUID, user_id
     )
 
 
-async def remove_channel_memberships(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID):
+async def remove_channel_memberships(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> list[uuid.UUID]:
     channel_ids = select(Channel.id).where(Channel.workspace_id == workspace_id)
-    await session.execute(
-        delete(ChannelMember).where(
+    result = await session.execute(
+        delete(ChannelMember)
+        .where(
             ChannelMember.user_id == user_id,
             ChannelMember.channel_id.in_(channel_ids),
         )
+        .returning(ChannelMember.channel_id)
     )
+    return list(result.scalars().all())
 
 
 async def list_members(session: AsyncSession, actor_id: uuid.UUID, workspace_id: uuid.UUID):
@@ -75,7 +80,7 @@ async def change_role(session, actor_id, workspace_id, target_id, role: str):
     await session.commit()
 
 
-async def remove_member(session, actor_id, workspace_id, target_id):
+async def remove_member(session, actor_id, workspace_id, target_id) -> list[uuid.UUID]:
     actor = await get_member(session, workspace_id, actor_id)
     target = await get_member(session, workspace_id, target_id, lock=True)
     allowed = target.role != Role.OWNER and (
@@ -87,6 +92,7 @@ async def remove_member(session, actor_id, workspace_id, target_id):
         raise NotAllowed
     await unassign_tasks(session, workspace_id, target_id)
     await delete_invites(session, workspace_id, target_id)
-    await remove_channel_memberships(session, workspace_id, target_id)
+    channel_ids = await remove_channel_memberships(session, workspace_id, target_id)
     await session.delete(target)
     await session.commit()
+    return channel_ids

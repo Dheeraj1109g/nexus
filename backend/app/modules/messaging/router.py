@@ -7,6 +7,7 @@ from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
 from app.modules.messaging import service
+from app.modules.messaging.realtime import manager
 from app.modules.messaging.schemas import (
     ChannelCreate,
     ChannelResponse,
@@ -119,4 +120,5 @@ async def leave(
         await service.leave_channel(session, workspace_id, user.id, channel_id)
     except (service.ChannelNotFound, service.NotMember) as exc:
         raise _member_errors(exc)
+    await manager.revoke(channel_id, user.id)
     return Response(status_code=204)

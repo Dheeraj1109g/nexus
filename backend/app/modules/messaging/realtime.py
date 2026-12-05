@@ -12,13 +12,19 @@ PATTERN = "channel:*"
 class ConnectionManager:
     def __init__(self) -> None:
         self.rooms: dict[uuid.UUID, set[WebSocket]] = defaultdict(set)
+        self.owners: dict[WebSocket, uuid.UUID] = {}
         self._client: redis.Redis | None = None
         self._task: asyncio.Task | None = None
 
-    async def connect(self, channel_id: uuid.UUID, websocket: WebSocket) -> None:
+    async def connect(
+        self, channel_id: uuid.UUID, websocket: WebSocket, user_id: uuid.UUID | None = None
+    ) -> None:
         self.rooms[channel_id].add(websocket)
+        if user_id is not None:
+            self.owners[websocket] = user_id
 
     def disconnect(self, channel_id: uuid.UUID, websocket: WebSocket) -> None:
+        self.owners.pop(websocket, None)
         sockets = self.rooms.get(channel_id)
         if sockets is None:
             return
@@ -28,11 +34,24 @@ class ConnectionManager:
 
     async def broadcast(self, channel_id: uuid.UUID, data: dict) -> None:
         """Deliver to sockets held by THIS process only."""
+        if data.get("event") == "access.revoked":
+            await self._close_user(channel_id, uuid.UUID(data["user_id"]))
+            return
         for websocket in list(self.rooms.get(channel_id, ())):
             try:
                 await websocket.send_json(data)
             except Exception:
                 self.disconnect(channel_id, websocket)
+
+    async def _close_user(self, channel_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        for websocket in list(self.rooms.get(channel_id, ())):
+            if self.owners.get(websocket) != user_id:
+                continue
+            try:
+                await websocket.close(code=4403)
+            except Exception:
+                pass
+            self.disconnect(channel_id, websocket)
 
     async def publish(self, channel_id: uuid.UUID, data: dict) -> None:
         """Send through Redis so every worker delivers. Falls back to local."""
@@ -43,6 +62,11 @@ class ConnectionManager:
             await self._client.publish(f"channel:{channel_id}", json.dumps(data))
         except Exception:
             await self.broadcast(channel_id, data)
+
+    async def revoke(self, channel_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        await self.publish(
+            channel_id, {"event": "access.revoked", "user_id": str(user_id)}
+        )
 
     async def start(self, redis_url: str) -> None:
         self._client = redis.from_url(redis_url)

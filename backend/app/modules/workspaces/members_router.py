@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
+from app.modules.messaging.realtime import manager
 from app.modules.workspaces import members
 from app.modules.workspaces.schemas import MemberResponse, RoleUpdate
 
@@ -48,8 +49,10 @@ async def remove(
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        await members.remove_member(session, user.id, workspace_id, user_id)
+        channel_ids = await members.remove_member(session, user.id, workspace_id, user_id)
     except members.MemberNotFound:
         raise HTTPException(404, "Not found")
     except members.NotAllowed:
         raise HTTPException(403, "Not allowed")
+    for channel_id in channel_ids:
+        await manager.revoke(channel_id, user_id)
