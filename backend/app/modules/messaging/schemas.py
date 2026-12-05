@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class ChannelCreate(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,49}$")
     is_private: bool = False
@@ -15,7 +16,8 @@ class ChannelResponse(BaseModel):
     name: str
     is_private: bool
     is_member: bool
-    
+
+
 class MessageCreate(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
 
@@ -29,4 +31,16 @@ class MessageResponse(BaseModel):
     channel_id: uuid.UUID
     user_id: uuid.UUID
     body: str
-    created_at: datetime    
+    created_at: datetime
+    edited_at: datetime | None = None
+
+
+class MemberAdd(BaseModel):
+    user_id: uuid.UUID
+
+
+class MemberResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    display_name: str

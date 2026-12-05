@@ -53,7 +53,7 @@ async def channel_socket(
                 data = await websocket.receive_json()
                 payload = MessageCreate(**data)
             except (ValueError, TypeError, ValidationError):
-                await websocket.send_json({"error": "Send JSON like {\"body\": \"text\"}"})
+                await websocket.send_json({"error": 'Send JSON like {"body": "text"}'})
                 continue
 
             async with AsyncSession(get_engine(), expire_on_commit=False) as session:
@@ -66,8 +66,14 @@ async def channel_socket(
                     return
 
             await manager.publish(
-                channel_id, MessageResponse.model_validate(message).model_dump(mode="json")
-    )
+                channel_id,
+                {
+                    "event": "message.created",
+                    "message": MessageResponse.model_validate(message).model_dump(
+                        mode="json"
+                    ),
+                },
+            )
     except WebSocketDisconnect:
         pass
     finally:

@@ -1,14 +1,40 @@
 import uuid
 
-from sqlalchemy import exists, or_, select, tuple_
+from sqlalchemy import delete, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.auth.models import User
 from app.modules.messaging.models import Channel, ChannelMember, Message
+from app.modules.workspaces.models import WorkspaceMember
 
 
 class NameTaken(Exception):
+    pass
+
+
+class ChannelNotFound(Exception):
+    pass
+
+
+class NotMember(Exception):
+    pass
+
+
+class BadCursor(Exception):
+    pass
+
+
+class NotWorkspaceMember(Exception):
+    pass
+
+
+class MessageNotFound(Exception):
+    pass
+
+
+class NotAuthor(Exception):
     pass
 
 
@@ -61,17 +87,6 @@ async def join_channel(session: AsyncSession, workspace_id, user_id, channel_id)
     await session.commit()
     return await get_channel(session, workspace_id, user_id, channel_id)
 
-class ChannelNotFound(Exception):
-    pass
-
-
-class NotMember(Exception):
-    pass
-
-
-class BadCursor(Exception):
-    pass
-
 
 async def _require_member(session: AsyncSession, workspace_id, user_id, channel_id):
     channel = await get_channel(session, workspace_id, user_id, channel_id)
@@ -94,7 +109,9 @@ async def list_messages(
     session: AsyncSession, workspace_id, user_id, channel_id, limit: int, before
 ):
     await _require_member(session, workspace_id, user_id, channel_id)
-    query = select(Message).where(Message.channel_id == channel_id)
+    query = select(Message).where(
+        Message.channel_id == channel_id, Message.deleted_at.is_(None)
+    )
     if before is not None:
         cursor = await session.get(Message, before)
         if cursor is None or cursor.channel_id != channel_id:
@@ -105,3 +122,78 @@ async def list_messages(
         )
     query = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit)
     return (await session.scalars(query)).all()
+
+
+async def _get_own_message(session: AsyncSession, workspace_id, user_id, channel_id, message_id):
+    await _require_member(session, workspace_id, user_id, channel_id)
+    message = await session.get(Message, message_id)
+    if (
+        message is None
+        or message.channel_id != channel_id
+        or message.deleted_at is not None
+    ):
+        raise MessageNotFound
+    if message.user_id != user_id:
+        raise NotAuthor
+    return message
+
+
+async def edit_message(
+    session: AsyncSession, workspace_id, user_id, channel_id, message_id, body: str
+):
+    message = await _get_own_message(session, workspace_id, user_id, channel_id, message_id)
+    message.body = body
+    message.edited_at = func.now()
+    await session.commit()
+    await session.refresh(message)
+    return message
+
+
+async def delete_message(
+    session: AsyncSession, workspace_id, user_id, channel_id, message_id
+):
+    message = await _get_own_message(session, workspace_id, user_id, channel_id, message_id)
+    message.deleted_at = func.now()
+    await session.commit()
+
+
+async def add_member(session: AsyncSession, workspace_id, actor_id, channel_id, user_id):
+    await _require_member(session, workspace_id, actor_id, channel_id)
+    in_workspace = await session.scalar(
+        select(
+            exists().where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == user_id,
+            )
+        )
+    )
+    if not in_workspace:
+        raise NotWorkspaceMember
+    await session.execute(
+        insert(ChannelMember)
+        .values(channel_id=channel_id, user_id=user_id)
+        .on_conflict_do_nothing(index_elements=["channel_id", "user_id"])
+    )
+    await session.commit()
+
+
+async def list_members(session: AsyncSession, workspace_id, user_id, channel_id):
+    await _require_member(session, workspace_id, user_id, channel_id)
+    query = (
+        select(User.id, User.display_name)
+        .join(ChannelMember, ChannelMember.user_id == User.id)
+        .where(ChannelMember.channel_id == channel_id)
+        .order_by(User.display_name)
+    )
+    return (await session.execute(query)).all()
+
+
+async def leave_channel(session: AsyncSession, workspace_id, user_id, channel_id):
+    await _require_member(session, workspace_id, user_id, channel_id)
+    await session.execute(
+        delete(ChannelMember).where(
+            ChannelMember.channel_id == channel_id,
+            ChannelMember.user_id == user_id,
+        )
+    )
+    await session.commit()
