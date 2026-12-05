@@ -1,3 +1,4 @@
+import time
 import uuid
 
 import jwt
@@ -10,9 +11,11 @@ from app.core.security import decode_access_token
 from app.modules.auth.models import User
 from app.modules.messaging import service
 from app.modules.messaging.realtime import manager
-from app.modules.messaging.schemas import MessageCreate, MessageResponse
+from app.modules.messaging.schemas import ClientEvent, MessageResponse
 
 router = APIRouter(tags=["realtime"])
+
+TYPING_INTERVAL = 2.0  # seconds between "typing: true" events per socket
 
 
 async def authenticate(session: AsyncSession, token: str):
@@ -47,19 +50,44 @@ async def channel_socket(
 
     await websocket.accept()
     await manager.connect(channel_id, websocket, user_id)
+    last_typing = 0.0
     try:
         while True:
             try:
-                data = await websocket.receive_json()
-                payload = MessageCreate(**data)
+                event = ClientEvent(**await websocket.receive_json())
             except (ValueError, TypeError, ValidationError):
-                await websocket.send_json({"error": 'Send JSON like {"body": "text"}'})
+                await websocket.send_json(
+                    {"error": 'Send {"body": "text"} or {"typing": true}'}
+                )
+                continue
+
+            if event.typing is not None:
+                now = time.monotonic()
+                if event.typing:
+                    if now - last_typing < TYPING_INTERVAL:
+                        continue
+                    last_typing = now
+                await manager.publish(
+                    channel_id,
+                    {
+                        "event": "user.typing",
+                        "channel_id": str(channel_id),
+                        "user_id": str(user_id),
+                        "typing": event.typing,
+                    },
+                )
+                continue
+
+            if event.body is None:
+                await websocket.send_json(
+                    {"error": 'Send {"body": "text"} or {"typing": true}'}
+                )
                 continue
 
             async with AsyncSession(get_engine(), expire_on_commit=False) as session:
                 try:
                     message = await service.create_message(
-                        session, workspace_id, user_id, channel_id, payload.body
+                        session, workspace_id, user_id, channel_id, event.body
                     )
                 except (service.ChannelNotFound, service.NotMember):
                     await websocket.close(code=4403)

@@ -44,3 +44,10 @@ class MemberResponse(BaseModel):
 
     id: uuid.UUID
     display_name: str
+
+
+class ClientEvent(BaseModel):
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    typing: bool | None = None
+
+    model_config = ConfigDict(str_strip_whitespace=True)
