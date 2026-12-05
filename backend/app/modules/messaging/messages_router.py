@@ -34,9 +34,9 @@ async def send(
         raise HTTPException(404, "Channel not found")
     except service.NotMember:
         raise HTTPException(403, "Join the channel first")
-    await manager.broadcast(
+    await manager.publish(
         channel_id, MessageResponse.model_validate(message).model_dump(mode="json")
-    )
+        )
     return message
 
 

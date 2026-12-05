@@ -1,5 +1,10 @@
 from contextlib import asynccontextmanager
 
+from app.core.config import get_settings
+from app.modules.messaging.realtime import manager
+
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.core.database import get_engine
@@ -17,10 +22,9 @@ from app.modules.messaging.ws_router import router as ws_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await manager.start(get_settings().redis_url)  # use your setting's name
     yield
-    await get_redis().aclose()
-    await get_engine().dispose()
-
+    await manager.stop()
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Nexus API", lifespan=lifespan)

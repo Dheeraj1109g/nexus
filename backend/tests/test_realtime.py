@@ -31,3 +31,15 @@ async def test_broadcast_isolated_and_resilient():
 
     manager.disconnect(room_b, other)
     assert room_b not in manager.rooms
+    
+async def test_publish_falls_back_to_local_when_not_started():
+    manager = ConnectionManager()
+    room = uuid.uuid4()
+    ws = FakeSocket()
+    await manager.connect(room, ws)
+
+    await manager.publish(room, {"body": "local"})
+
+    assert ws.received == [{"body": "local"}]
+    
+    

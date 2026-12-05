@@ -65,9 +65,9 @@ async def channel_socket(
                     await websocket.close(code=4403)
                     return
 
-            await manager.broadcast(
+            await manager.publish(
                 channel_id, MessageResponse.model_validate(message).model_dump(mode="json")
-            )
+    )
     except WebSocketDisconnect:
         pass
     finally:
