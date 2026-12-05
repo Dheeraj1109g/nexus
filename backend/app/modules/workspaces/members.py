@@ -4,6 +4,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.auth.models import User
+from app.modules.messaging.models import Channel, ChannelMember
 from app.modules.tasks.models import Project, Task
 from app.modules.workspaces.models import Invite, Role, WorkspaceMember
 
@@ -37,6 +38,16 @@ async def unassign_tasks(session: AsyncSession, workspace_id: uuid.UUID, user_id
         update(Task)
         .where(Task.assignee_id == user_id, Task.project_id.in_(project_ids))
         .values(assignee_id=None)
+    )
+
+
+async def remove_channel_memberships(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID):
+    channel_ids = select(Channel.id).where(Channel.workspace_id == workspace_id)
+    await session.execute(
+        delete(ChannelMember).where(
+            ChannelMember.user_id == user_id,
+            ChannelMember.channel_id.in_(channel_ids),
+        )
     )
 
 
@@ -76,5 +87,6 @@ async def remove_member(session, actor_id, workspace_id, target_id):
         raise NotAllowed
     await unassign_tasks(session, workspace_id, target_id)
     await delete_invites(session, workspace_id, target_id)
+    await remove_channel_memberships(session, workspace_id, target_id)
     await session.delete(target)
     await session.commit()
