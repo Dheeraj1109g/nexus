@@ -21,6 +21,7 @@ from app.modules.messaging.messages_router import router as messages_router
 from app.modules.messaging.ws_router import router as ws_router
 from app.modules.messaging.reactions_router import router as reactions_router
 from app.modules.messaging.search_router import router as search_router
+from app.modules.messaging.pins_router import router as pins_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -42,7 +43,8 @@ def create_app() -> FastAPI:
         messages_router,
         ws_router,
         reactions_router,
-        search_router
+        search_router,
+        pins_router
         ):
         app.include_router(router, prefix="/api/v1")
     return app
