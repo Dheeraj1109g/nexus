@@ -6,10 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.messaging import service
+from app.modules.messaging import service, moderation
 from app.modules.messaging.realtime import manager
 from app.modules.messaging.schemas import MessageCreate, MessageResponse
 from app.modules.tasks.router import require_member
+
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/channels/{channel_id}/messages",
@@ -108,7 +109,7 @@ async def remove(
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        await service.delete_message(
+        await moderation.delete_message(
             session, workspace_id, user.id, channel_id, message_id
         )
     except (
@@ -124,6 +125,7 @@ async def remove(
             "event": "message.deleted",
             "id": str(message_id),
             "channel_id": str(channel_id),
+            "deleted_by": str(user.id),
         },
     )
     return Response(status_code=204)
