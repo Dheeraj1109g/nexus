@@ -82,3 +82,6 @@ class ReactionSummary(BaseModel):
     emoji: str
     count: int
     mine: bool    
+    
+class MessageWithReactions(MessageResponse):
+    reactions: list[ReactionSummary] = []    

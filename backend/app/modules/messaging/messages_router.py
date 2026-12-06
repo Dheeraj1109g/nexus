@@ -6,9 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
-from app.modules.messaging import service, moderation
+from app.modules.messaging import service, moderation, reactions
 from app.modules.messaging.realtime import manager
-from app.modules.messaging.schemas import MessageCreate, MessageResponse
+from app.modules.messaging.schemas import MessageCreate, MessageResponse, MessageWithReactions
 from app.modules.tasks.router import require_member
 
 
@@ -53,7 +53,7 @@ async def send(
     return message
 
 
-@router.get("", response_model=list[MessageResponse])
+@router.get("", response_model=list[MessageWithReactions])
 async def history(
     workspace_id: uuid.UUID,
     channel_id: uuid.UUID,
@@ -63,11 +63,20 @@ async def history(
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        return await service.list_messages(
+        messages = await service.list_messages(
             session, workspace_id, user.id, channel_id, limit, before
         )
     except (service.ChannelNotFound, service.NotMember, service.BadCursor) as exc:
         raise _errors(exc)
+    summaries = await reactions.summaries_for(
+        session, user.id, [m.id for m in messages]
+    )
+    return [
+        MessageWithReactions.model_validate(m).model_copy(
+            update={"reactions": summaries.get(m.id, [])}
+        )
+        for m in messages
+    ]
 
 
 @router.patch("/{message_id}", response_model=MessageResponse)
