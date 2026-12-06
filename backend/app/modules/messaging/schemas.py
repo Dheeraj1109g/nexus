@@ -68,3 +68,17 @@ class UnreadResponse(BaseModel):
 
     channel_id: uuid.UUID
     unread: int
+    
+    
+class ReactionAdd(BaseModel):
+    emoji: str = Field(min_length=1, max_length=32)
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class ReactionSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    emoji: str
+    count: int
+    mine: bool    
