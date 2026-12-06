@@ -59,8 +59,12 @@ def visible_query(workspace_id: uuid.UUID, user_id: uuid.UUID):
         ChannelMember.channel_id == Channel.id, ChannelMember.user_id == user_id
     )
     return select(
-        Channel.id, Channel.name, Channel.is_private, is_member.label("is_member")
-    ).where(
+    Channel.id,
+    Channel.name,
+    Channel.is_private,
+    Channel.topic,
+    is_member.label("is_member"),
+).where(
         Channel.workspace_id == workspace_id,
         or_(Channel.is_private.is_(False), is_member),
     )
@@ -330,3 +334,20 @@ async def set_role(
         .values(role=role)
     )
     await session.commit()
+    
+    
+async def update_channel(
+    session: AsyncSession, workspace_id, user_id, channel_id, name, topic, topic_given: bool
+):
+    await _require_admin(session, workspace_id, user_id, channel_id)
+    channel = await session.get(Channel, channel_id)
+    if name is not None:
+        channel.name = name
+    if topic_given:
+        channel.topic = topic or None
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise NameTaken
+    return await get_channel(session, workspace_id, user_id, channel_id)    

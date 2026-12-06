@@ -20,6 +20,7 @@ class Channel(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str] = mapped_column(String(50))
     is_private: Mapped[bool] = mapped_column(default=False)
+    topic: Mapped[str | None] = mapped_column(String(250), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

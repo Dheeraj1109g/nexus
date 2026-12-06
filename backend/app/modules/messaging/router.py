@@ -11,6 +11,7 @@ from app.modules.messaging.realtime import manager
 from app.modules.messaging.schemas import (
     ChannelCreate,
     ChannelResponse,
+    ChannelUpdate,
     MemberAdd,
     MemberResponse,
     ReadResponse,
@@ -209,3 +210,38 @@ async def remove(
         raise _member_errors(exc)
     await manager.revoke(channel_id, user_id)
     return Response(status_code=204)
+
+
+
+@router.patch("/{channel_id}", response_model=ChannelResponse)
+async def update_one(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    data: ChannelUpdate,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        channel = await service.update_channel(
+            session,
+            workspace_id,
+            user.id,
+            channel_id,
+            data.name,
+            data.topic,
+            "topic" in data.model_fields_set,
+        )
+    except service.NameTaken:
+        raise HTTPException(409, "Channel name already taken")
+    except _MEMBER_ERRORS as exc:
+        raise _member_errors(exc)
+    await manager.publish(
+        channel_id,
+        {
+            "event": "channel.updated",
+            "channel_id": str(channel_id),
+            "name": channel.name,
+            "topic": channel.topic,
+        },
+    )
+    return channel

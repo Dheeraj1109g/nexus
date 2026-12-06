@@ -16,6 +16,7 @@ class ChannelResponse(BaseModel):
     id: uuid.UUID
     name: str
     is_private: bool
+    topic: str | None = None
     is_member: bool
 
 
@@ -84,4 +85,10 @@ class ReactionSummary(BaseModel):
     mine: bool    
     
 class MessageWithReactions(MessageResponse):
-    reactions: list[ReactionSummary] = []    
+    reactions: list[ReactionSummary] = []  
+    
+class ChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,49}$")
+    topic: str | None = Field(default=None, max_length=250)
+
+    model_config = ConfigDict(str_strip_whitespace=True)     
