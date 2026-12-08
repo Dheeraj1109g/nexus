@@ -19,7 +19,7 @@ async def live() -> dict[str, str]:
 @router.get("/ready")
 async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
     try:
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(10):
             await session.execute(text("SELECT 1"))
     except Exception:
         logger.exception("Database readiness check failed")
