@@ -5,7 +5,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 body {
   background: #ffffff;
   font-family: Figtree, system-ui, "Segoe UI", sans-serif;
-  font-size: 17px;
+  font-size: 15px;
   -webkit-font-smoothing: antialiased;
 }
 button { font: inherit; }
