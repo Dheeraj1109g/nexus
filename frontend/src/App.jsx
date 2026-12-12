@@ -1,52 +1,35 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-const API = import.meta.env.VITE_API_URL;
+// ---- Change these if your /docs paths differ -------------------------------
+const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const WS_API = API.replace(/^http/, "ws"); // http -> ws, https -> wss
+const P = {
+  login: "/api/v1/auth/login",
+  register: "/api/v1/auth/register",
+  workspaces: "/api/v1/workspaces",
+  join: "/api/v1/workspaces/join",
+  channels: (w) => `/api/v1/workspaces/${w}/channels`,
+  messages: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/messages`,
+  invites: (w) => `/api/v1/workspaces/${w}/invites`,
+  socket: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/ws`,
+};
+// -----------------------------------------------------------------------------
 
-// Check these against /docs and change if they differ
-const PATH_WORKSPACES = "/workspaces";
-const PATH_JOIN = "/workspaces/join";
-const pathChannels = (wid) => `/workspaces/${wid}/channels`;
-const pathMessages = (wid, cid) => `/workspaces/${wid}/channels/${cid}/messages`;
+const list = (d) => (Array.isArray(d) ? d : d?.items || []);
 
-// Turns FastAPI's error JSON into a readable sentence
-function readError(data, status) {
-  if (typeof data?.detail === "string") return data.detail;
-  if (Array.isArray(data?.detail))
-    return data.detail.map((d) => `${d.loc?.at(-1)}: ${d.msg}`).join(", ");
-  return `Request failed (${status})`;
+function errorText(data, fallback) {
+  const d = data?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((e) => e.msg).join(", ");
+  return fallback;
 }
-
-async function api(path, { method = "GET", body, token, onUnauthorized } = {}) {
-  const headers = {};
-  if (body) headers["Content-Type"] = "application/json";
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
-  const res = await fetch(`${API}/api/v1${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
-
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(readError(data, res.status));
-  return data;
-}
-
-const toList = (data) => (Array.isArray(data) ? data : data?.items || []);
-
-// Channel names allow only a-z, 0-9 and hyphens, max 50
-const toChannelName = (v) =>
-  v.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+/, "").slice(0, 50);
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
-  const [isNewUser, setIsNewUser] = useState(false);
+  const [view, setView] = useState("login"); // login | register
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [message, setMessage] = useState("");
+  const [authError, setAuthError] = useState("");
 
   const [workspaces, setWorkspaces] = useState([]);
   const [workspace, setWorkspace] = useState(null);
@@ -55,315 +38,345 @@ export default function App() {
   const [messages, setMessages] = useState([]);
 
   const [newWorkspace, setNewWorkspace] = useState("");
-  const [joinToken, setJoinToken] = useState("");
   const [newChannel, setNewChannel] = useState("");
-  const [text, setText] = useState("");
-
+  const [draft, setDraft] = useState("");
+  const [joinToken, setJoinToken] = useState("");
+  const [inviteToken, setInviteToken] = useState("");
+  const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
-  const [retry, setRetry] = useState(0);
+
   const socketRef = useRef(null);
-  const feedRef = useRef(null);
+  const bottomRef = useRef(null);
 
   function logout() {
     localStorage.removeItem("token");
     setToken("");
-    setWorkspaces([]);
     setWorkspace(null);
-    setChannels([]);
     setChannel(null);
     setMessages([]);
   }
 
-  const call = (path, options = {}) =>
-    api(path, { ...options, token, onUnauthorized: logout });
-
-  // Runs an action and shows its error, if any
-  async function run(action) {
-    setMessage("");
-    try {
-      await action();
-    } catch (err) {
-      setMessage(err.message);
-    }
-  }
-
-  function submit(action) {
-    return (e) => {
-      e.preventDefault();
-      run(action);
-    };
-  }
-
-  const auth = submit(async () => {
-    if (isNewUser) {
-      await api("/auth/register", {
-        method: "POST",
-        body: { email, password, display_name: displayName },
-      });
-    }
-    const data = await api("/auth/login", {
-      method: "POST",
-      body: { email, password },
+  async function api(path, options = {}) {
+    const res = await fetch(API + path, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...(options.headers || {}),
+      },
     });
-    localStorage.setItem("token", data.access_token);
-    setToken(data.access_token);
-    setPassword("");
-  });
-
-  const loadWorkspaces = async () =>
-    setWorkspaces(toList(await call(PATH_WORKSPACES)));
-
-  const loadChannels = async (w) =>
-    setChannels(toList(await call(pathChannels(w.id))));
-
-  async function loadMessages(w, c) {
-    const list = toList(await call(pathMessages(w.id, c.id)));
-    // Oldest first, so the newest sits next to the input
-    setMessages(
-      [...list].sort((a, b) =>
-        String(a.created_at).localeCompare(String(b.created_at))
-      )
-    );
+    if (res.status === 401) {
+      logout();
+      throw new Error("Session expired. Log in again.");
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(errorText(data, `Request failed (${res.status})`));
+    return data;
   }
 
-  function openWorkspace(w) {
+  // ---- Auth ----------------------------------------------------------------
+  async function submitAuth(e) {
+    e.preventDefault();
+    setAuthError("");
+    try {
+      const res = await fetch(API + (view === "login" ? P.login : P.register), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(errorText(data, "Could not continue."));
+      if (view === "register") {
+        setView("login");
+        setAuthError("Account created. Log in now.");
+        return;
+      }
+      localStorage.setItem("token", data.access_token);
+      setToken(data.access_token);
+    } catch (err) {
+      setAuthError(err.message === "Failed to fetch" ? "Cannot reach the server." : err.message);
+    }
+  }
+
+  // ---- Workspaces and channels ---------------------------------------------
+  async function loadWorkspaces() {
+    try {
+      setWorkspaces(list(await api(P.workspaces)));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function createWorkspace(e) {
+    e.preventDefault();
+    if (!newWorkspace.trim()) return;
+    try {
+      await api(P.workspaces, { method: "POST", body: JSON.stringify({ name: newWorkspace.trim() }) });
+      setNewWorkspace("");
+      loadWorkspaces();
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function joinWorkspace(e) {
+    e.preventDefault();
+    if (!joinToken.trim()) return;
+    try {
+      await api(P.join, { method: "POST", body: JSON.stringify({ token: joinToken.trim() }) });
+      setJoinToken("");
+      setNotice("Joined the workspace.");
+      loadWorkspaces();
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function openWorkspace(w) {
     setWorkspace(w);
-    setChannels([]);
     setChannel(null);
     setMessages([]);
-    run(() => loadChannels(w));
+    setInviteToken("");
+    try {
+      setChannels(list(await api(P.channels(w.id))));
+    } catch (err) {
+      setNotice(err.message);
+    }
   }
 
-  function openChannel(c) {
+  async function createChannel(e) {
+    e.preventDefault();
+    if (!newChannel) return;
+    try {
+      await api(P.channels(workspace.id), { method: "POST", body: JSON.stringify({ name: newChannel }) });
+      setNewChannel("");
+      setChannels(list(await api(P.channels(workspace.id))));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function createInvite() {
+    setNotice("");
+    setInviteToken("");
+    try {
+      const data = await api(P.invites(workspace.id), { method: "POST" });
+      setInviteToken(data.token);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  // ---- Messages ------------------------------------------------------------
+  function addMessage(m) {
+    setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+  }
+
+  async function openChannel(c) {
     setChannel(c);
     setMessages([]);
-    run(() => loadMessages(workspace, c));
+    try {
+      const data = list(await api(P.messages(workspace.id, c.id)));
+      // Show oldest first, whichever order the server returns
+      setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+    } catch (err) {
+      setNotice(err.message);
+    }
   }
 
-  const createWorkspace = submit(async () => {
-    await call(PATH_WORKSPACES, { method: "POST", body: { name: newWorkspace.trim() } });
-    setNewWorkspace("");
-    await loadWorkspaces();
-  });
+  // One socket per open channel; reconnect every 3 seconds if it drops
+  useEffect(() => {
+    if (!token || !workspace || !channel) return;
+    let closed = false;
+    let retry;
 
-  const joinWorkspace = submit(async () => {
-    await call(PATH_JOIN, { method: "POST", body: { token: joinToken.trim() } });
-    setJoinToken("");
-    await loadWorkspaces();
-  });
+    function connect() {
+      const ws = new WebSocket(
+        `${WS_API}${P.socket(workspace.id, channel.id)}?token=${encodeURIComponent(token)}`
+      );
+      socketRef.current = ws;
+      ws.onopen = () => setLive(true);
+      ws.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        if (data.event === "message.created") addMessage(data.message);
+      };
+      ws.onclose = (e) => {
+        setLive(false);
+        if (closed) return;
+        if (e.code === 4401) return logout();
+        if (e.code === 4403 || e.code === 4404) {
+          setNotice("You do not have access to this channel.");
+          return;
+        }
+        retry = setTimeout(connect, 3000);
+      };
+    }
 
-  const createChannel = submit(async () => {
-    await call(pathChannels(workspace.id), {
-      method: "POST",
-      body: { name: newChannel, is_private: false },
-    });
-    setNewChannel("");
-    await loadChannels(workspace);
-  });
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      socketRef.current?.close();
+      socketRef.current = null;
+      setLive(false);
+    };
+  }, [token, workspace?.id, channel?.id]);
 
-  const sendMessage = submit(async () => {
-    if (!text.trim()) return;
-    if (socketRef.current?.readyState === WebSocket.OPEN) {
-      // The server saves it and broadcasts it back to everyone, including us
-      socketRef.current.send(JSON.stringify({ body: text }));
-      setText("");
+  async function sendMessage(e) {
+    e.preventDefault();
+    const body = draft.trim();
+    if (!body) return;
+    setDraft("");
+    const ws = socketRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ body }));
       return;
     }
-    // Socket is down: fall back to a normal request
-    await call(pathMessages(workspace.id, channel.id), {
-      method: "POST",
-      body: { body: text },
-    });
-    setText("");
-    await loadMessages(workspace, channel);
-  });
+    // Socket is down: fall back to a normal POST
+    try {
+      const m = await api(P.messages(workspace.id, channel.id), {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      });
+      addMessage(m);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
 
   useEffect(() => {
-    if (token) run(loadWorkspaces);
+    if (token) loadWorkspaces();
   }, [token]);
 
-  // One live connection for the open channel
   useEffect(() => {
-    if (!token || !channel) return;
-    const path = pathMessages(workspace.id, channel.id);
-    const socket = new WebSocket(
-      `${WS_API}/api/v1${path.replace(/messages$/, "ws")}?token=${encodeURIComponent(token)}`
-    );
-    socketRef.current = socket;
-    let timer;
-
-    socket.onopen = () => {
-      setLive(true);
-      run(() => loadMessages(workspace, channel)); // catch up on anything missed
-    };
-    socket.onmessage = (e) => {
-      const data = JSON.parse(e.data);
-      if (data.event === "message.created") {
-        const m = data.message;
-        setMessages((old) => (old.some((x) => x.id === m.id) ? old : [...old, m]));
-      }
-      if (data.error) setMessage(data.error);
-    };
-    socket.onclose = () => {
-      setLive(false);
-      timer = setTimeout(() => {
-        // An expired token gets a 401 here, which logs you out
-        run(() => loadMessages(workspace, channel));
-        setRetry((n) => n + 1);
-      }, 3000);
-    };
-
-    // Cleanup: runs when you switch channel or log out
-    return () => {
-      clearTimeout(timer);
-      socket.onclose = null;
-      socket.onmessage = null;
-      socket.close();
-      setLive(false);
-    };
-  }, [token, channel?.id, retry]);
-
-  // Keep the newest message in view
-  useEffect(() => {
-    const feed = feedRef.current;
-    if (feed) feed.scrollTop = feed.scrollHeight;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // ---- Screens -------------------------------------------------------------
   if (!token) {
     return (
-      <main className="auth">
-        <style>{css}</style>
-        <form className="card" onSubmit={auth}>
-          <h1>Nexus</h1>
-          <p>{isNewUser ? "Create your account." : "Log in to your workspaces."}</p>
-          {isNewUser && (
-            <input required placeholder="Display name" value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)} />
-          )}
-          <input required type="email" placeholder="Email" value={email}
-            onChange={(e) => setEmail(e.target.value)} />
-          <input required type="password" minLength={8} placeholder="Password"
-            value={password} onChange={(e) => setPassword(e.target.value)} />
-          <button>{isNewUser ? "Create account" : "Log in"}</button>
-          {message && <p className="error">{message}</p>}
-          <button type="button" className="link"
-            onClick={() => { setIsNewUser(!isNewUser); setMessage(""); }}>
-            {isNewUser ? "I already have an account" : "Create an account"}
+      <div style={s.center}>
+        <form onSubmit={submitAuth} style={s.card}>
+          <h2 style={{ margin: 0 }}>{view === "login" ? "Log in to Nexus" : "Create your account"}</h2>
+          <input style={s.input} type="email" placeholder="Email" value={email}
+            onChange={(e) => setEmail(e.target.value)} required />
+          <input style={s.input} type="password" placeholder="Password" value={password}
+            onChange={(e) => setPassword(e.target.value)} required />
+          {authError && <p style={s.error}>{authError}</p>}
+          <button style={s.button}>{view === "login" ? "Log in" : "Create account"}</button>
+          <button type="button" style={s.link}
+            onClick={() => { setView(view === "login" ? "register" : "login"); setAuthError(""); }}>
+            {view === "login" ? "Create an account" : "I already have an account"}
           </button>
         </form>
-      </main>
+      </div>
     );
   }
 
   return (
-    <div className="shell">
-      <style>{css}</style>
-      <aside>
-        <h1>Nexus</h1>
+    <div style={s.app}>
+      <aside style={s.sidebar}>
+        <div style={s.sideHead}>
+          <strong>Nexus</strong>
+          <button style={s.link} onClick={logout}>Log out</button>
+        </div>
 
-        <h2>Workspaces</h2>
+        <p style={s.label}>Workspaces</p>
         {workspaces.map((w) => (
-          <button key={w.id} className={workspace?.id === w.id ? "item on" : "item"}
+          <button key={w.id} style={{ ...s.item, ...(workspace?.id === w.id ? s.active : {}) }}
             onClick={() => openWorkspace(w)}>{w.name}</button>
         ))}
-        <form onSubmit={createWorkspace}>
-          <input required placeholder="New workspace" value={newWorkspace}
+        <form onSubmit={createWorkspace} style={s.row}>
+          <input style={s.small} placeholder="New workspace" value={newWorkspace}
             onChange={(e) => setNewWorkspace(e.target.value)} />
-          <button>Add</button>
+          <button style={s.smallBtn}>Add</button>
         </form>
-        <form onSubmit={joinWorkspace}>
-          <input required placeholder="Invite token" value={joinToken}
+        <form onSubmit={joinWorkspace} style={s.row}>
+          <input style={s.small} placeholder="Invite token" value={joinToken}
             onChange={(e) => setJoinToken(e.target.value)} />
-          <button>Join</button>
+          <button style={s.smallBtn}>Join</button>
         </form>
 
         {workspace && (
           <>
-            <h2>Channels</h2>
+            <p style={s.label}>Channels in {workspace.name}</p>
             {channels.map((c) => (
-              <button key={c.id} className={channel?.id === c.id ? "item on" : "item"}
+              <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
                 onClick={() => openChannel(c)}># {c.name}</button>
             ))}
-            <form onSubmit={createChannel}>
-              <input required placeholder="new-channel" value={newChannel}
-                onChange={(e) => setNewChannel(toChannelName(e.target.value))} />
-              <button>Add</button>
+            <form onSubmit={createChannel} style={s.row}>
+              <input style={s.small} placeholder="new-channel" value={newChannel}
+                onChange={(e) =>
+                  setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
+                } />
+              <button style={s.smallBtn}>Add</button>
             </form>
+
+            <button style={s.item} onClick={createInvite}>Create invite</button>
+            {inviteToken && (
+              <div style={{ padding: "0 8px" }}>
+                <small>Send this token. It expires soon and shows only once:</small>
+                <input style={s.small} readOnly value={inviteToken} onFocus={(e) => e.target.select()} />
+              </div>
+            )}
           </>
         )}
-
-        <button className="link out" onClick={logout}>Log out</button>
       </aside>
 
-      <section>
-        <header>
-          <strong>{channel ? `# ${channel.name}` : workspace?.name || "Welcome"}</strong>
-          {channel && <small>{live ? "● Live" : "Connecting…"}</small>}
+      <main style={s.main}>
+        <header style={s.header}>
+          <strong>{channel ? `# ${channel.name}` : "Pick a channel"}</strong>
+          {channel && <span style={{ color: live ? "#4ade80" : "#fbbf24" }}>{live ? "● Live" : "Connecting…"}</span>}
         </header>
-        {message && <p className="error">{message}</p>}
 
-        <div className="feed" ref={feedRef}>
-          {!channel && <p className="empty">Pick a workspace, then a channel.</p>}
-          {channel && messages.length === 0 && (
-            <p className="empty">No messages yet. Write the first one.</p>
-          )}
+        {notice && (
+          <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
+        )}
+
+        <div style={s.messages}>
           {messages.map((m) => (
-            <div className="msg" key={m.id}>
-              <span>{m.body}</span>
-              {m.created_at && (
-                <time>
-                  {new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                </time>
-              )}
+            <div key={m.id} style={s.message}>
+              <small style={{ color: "#94a3b8" }}>
+                {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
+              </small>
+              <div>{m.body}</div>
             </div>
           ))}
+          <div ref={bottomRef} />
         </div>
 
         {channel && (
-          <form className="composer" onSubmit={sendMessage}>
-            <input placeholder={`Message #${channel.name}`} value={text}
-              onChange={(e) => setText(e.target.value)} />
-            <button>Send</button>
+          <form onSubmit={sendMessage} style={s.composer}>
+            <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
+              onChange={(e) => setDraft(e.target.value)} />
+            <button style={s.button}>Send</button>
           </form>
         )}
-      </section>
+      </main>
     </div>
   );
 }
 
-const css = `
-@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap");
-* { box-sizing: border-box; }
-body { margin: 0; display: block; background: #f4f7f6; color: #172321; }
-#root { width: 100%; max-width: none; margin: 0; padding: 0; border: 0; text-align: left; }
-body, input, button { font: 15px/1.5 Figtree, system-ui, sans-serif; }
-h1 { font-size: 24px; margin: 0; color: inherit; letter-spacing: normal; }
-h2 { font-size: 13px; font-weight: 600; margin: 20px 0 4px; color: #9dbbb5; letter-spacing: normal; }
-input { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid #c9d6d3; border-radius: 8px; background: #fff; color: #172321; }
-button { padding: 9px 14px; border: 0; border-radius: 8px; background: #17655c; color: #fff; font-weight: 600; cursor: pointer; }
-input:focus-visible, button:focus-visible { outline: 2px solid #e8a33d; outline-offset: 1px; }
-.link { background: none; color: #17655c; padding: 4px; }
-.error { margin: 0; padding: 8px 12px; background: #fdeceb; color: #9b2c22; border-radius: 8px; }
-.auth { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: #143330; }
-.card { width: 100%; max-width: 340px; display: grid; gap: 10px; padding: 28px; background: #fff; border-radius: 14px; }
-.card p { margin: 0; }
-.shell { display: grid; grid-template-columns: 270px 1fr; height: 100vh; }
-aside { display: flex; flex-direction: column; gap: 4px; padding: 18px 14px; overflow-y: auto; background: #143330; color: #fff; }
-aside > * { flex-shrink: 0; }
-aside form { display: flex; gap: 6px; margin-top: 4px; }
-.item { text-align: left; background: none; color: #d5e5e2; font-weight: 400; padding: 6px 10px; }
-.item:hover { background: #1f4642; }
-.item.on { background: #e8a33d; color: #1d1405; font-weight: 600; }
-.out { margin-top: auto; color: #9dbbb5; }
-section { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #fff; }
-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; border-bottom: 1px solid #e1e9e7; font-size: 17px; }
-section > .error { margin: 10px 22px 0; }
-.feed { flex: 1; overflow-y: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-.msg { max-width: 70ch; padding: 8px 12px; background: #eef3f2; border-radius: 4px 12px 12px 12px; overflow-wrap: anywhere; }
-.msg time { margin-left: 10px; font-size: 12px; color: #6b807c; }
-.empty { color: #6b807c; }
-.composer { display: flex; gap: 8px; padding: 14px 22px; border-top: 1px solid #e1e9e7; }
-@media (max-width: 640px) {
-  .shell { grid-template-columns: 1fr; grid-template-rows: 45vh 1fr; }
-}
-`;
+const s = {
+  center: { minHeight: "100vh", display: "grid", placeItems: "center", background: "#0f172a", color: "#e2e8f0", fontFamily: "system-ui, sans-serif" },
+  card: { display: "grid", gap: 12, width: 320, padding: 24, background: "#1e293b", borderRadius: 8 },
+  app: { display: "flex", height: "100vh", fontFamily: "system-ui, sans-serif", color: "#e2e8f0", background: "#0f172a" },
+  sidebar: { width: 260, background: "#111827", padding: 12, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
+  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  label: { margin: "12px 8px 4px", fontSize: 13, color: "#94a3b8" },
+  item: { textAlign: "left", background: "transparent", color: "inherit", border: 0, padding: "6px 8px", borderRadius: 4, cursor: "pointer" },
+  active: { background: "#1e3a8a" },
+  row: { display: "flex", gap: 4, padding: "0 8px" },
+  small: { flex: 1, minWidth: 0, padding: 6, borderRadius: 4, border: "1px solid #334155", background: "#0f172a", color: "inherit" },
+  smallBtn: { padding: "0 10px", borderRadius: 4, border: 0, background: "#334155", color: "inherit", cursor: "pointer" },
+  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0 },
+  header: { display: "flex", justifyContent: "space-between", padding: "12px 16px", borderBottom: "1px solid #1e293b" },
+  messages: { flex: 1, overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 10 },
+  message: { maxWidth: 640 },
+  composer: { display: "flex", gap: 8, padding: 12, borderTop: "1px solid #1e293b" },
+  input: { flex: 1, padding: 10, borderRadius: 6, border: "1px solid #334155", background: "#0f172a", color: "inherit" },
+  button: { padding: "10px 16px", borderRadius: 6, border: 0, background: "#2563eb", color: "white", cursor: "pointer" },
+  link: { background: "transparent", border: 0, color: "#93c5fd", cursor: "pointer" },
+  error: { margin: 0, color: "#f87171" },
+  notice: { padding: "8px 16px", background: "#7f1d1d", cursor: "pointer" },
+};
