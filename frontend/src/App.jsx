@@ -362,29 +362,31 @@ export default function App() {
   );
 }
 
-const s = {
-  center: { minHeight: "100vh", display: "grid", placeItems: "center", background: "#14302d", color: "#14302d" },
-  card: { display: "grid", gap: 12, width: 320, padding: 24, background: "#ffffff", borderRadius: 14 },
-  app: { display: "flex", height: "100vh", color: "#14302d", background: "#ffffff" },
-  sidebar: { width: 280, background: "#14302d", color: "#eaf3f0", padding: 12, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
-  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 22, fontWeight: 700, marginBottom: 4 },
-  label: { margin: "16px 0 2px", fontSize: 12, fontWeight: 600, color: "#9bc2b8" },
-  item: { textAlign: "left", background: "transparent", color: "#eaf3f0", border: 0, padding: "9px 12px", borderRadius: 10, cursor: "pointer", fontSize: 15 },
-  active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
-  row: { display: "flex", gap: 6 },
-  small: { flex: 1, minWidth: 0, padding: "9px 12px", borderRadius: 10, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 14 },
-  smallBtn: { padding: "0 14px", borderRadius: 10, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 14, cursor: "pointer" },
-  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#ffffff" },
-  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 24px", borderBottom: "1px solid #e3e9e7", fontSize: 16 },
-  empty: { margin: 0, color: "#6b8179", fontSize: 15 },
-  messages: { flex: 1, overflowY: "auto", padding: "20px 24px", display: "flex", flexDirection: "column", gap: 10 },
-  message: { maxWidth: 560, background: "#f1f5f3", padding: "9px 14px", borderRadius: 12, fontSize: 15, lineHeight: 1.45, wordBreak: "break-word" },
-  sender: { color: "#6b8179", fontWeight: 600, fontSize: 12 },
-  composer: { display: "flex", gap: 8, padding: "12px 24px", borderTop: "1px solid #e3e9e7" },
-  input: { flex: 1, padding: "10px 14px", borderRadius: 10, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 14 },
-  button: { padding: "10px 18px", borderRadius: 10, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 14, cursor: "pointer" },
-  link: { background: "transparent", border: 0, color: "#1b665c", cursor: "pointer", fontWeight: 600, fontSize: 13 },
-  error: { margin: 0, color: "#b42318", fontSize: 14 },
-  notice: { padding: "10px 24px", background: "#fdecea", color: "#8a1c12", fontSize: 14, cursor: "pointer" },
-};
+// One knob for the whole UI size. 1 = the exact screenshot size, 0.7 = about 30% smaller.
+const Z = 0.7;
 
+const s = {
+  center: { zoom: Z, minHeight: `${100 / Z}vh`, display: "grid", placeItems: "center", background: "#14302d", color: "#14302d" },
+  card: { display: "grid", gap: 14, width: 420, padding: 34, background: "#ffffff", borderRadius: 18 },
+  app: { zoom: Z, display: "flex", height: `${100 / Z}vh`, color: "#14302d", background: "#ffffff" },
+  sidebar: { width: 398, flexShrink: 0, background: "#14302d", color: "#eaf3f0", padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 },
+  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 34, fontWeight: 700, lineHeight: 1.1, marginBottom: 4 },
+  label: { margin: "20px 0 0", fontSize: 18, fontWeight: 600, color: "#9bc2b8" },
+  item: { textAlign: "left", background: "transparent", color: "#eaf3f0", border: 0, padding: "11px 15px", borderRadius: 12, cursor: "pointer", fontSize: 23, lineHeight: 1.2 },
+  active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
+  row: { display: "flex", gap: 9, marginTop: 5 },
+  small: { flex: 1, minWidth: 0, padding: "17px 18px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 21 },
+  smallBtn: { padding: "0 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
+  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#ffffff" },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "20px 32px", borderBottom: "1px solid #e3e9e7", fontSize: 22 },
+  empty: { margin: 0, color: "#6b8179", fontSize: 22 },
+  messages: { flex: 1, overflowY: "auto", padding: "28px 32px", display: "flex", flexDirection: "column", gap: 14 },
+  message: { maxWidth: 700, background: "#f1f5f3", padding: "12px 18px", borderRadius: 14, fontSize: 21, lineHeight: 1.45, wordBreak: "break-word" },
+  sender: { color: "#6b8179", fontWeight: 600, fontSize: 16 },
+  composer: { display: "flex", gap: 10, padding: "16px 32px", borderTop: "1px solid #e3e9e7" },
+  input: { flex: 1, padding: "17px 20px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 21 },
+  button: { padding: "0 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
+  link: { background: "transparent", border: 0, color: "#1b665c", cursor: "pointer", fontWeight: 600, fontSize: 18 },
+  error: { margin: 0, color: "#b42318", fontSize: 18 },
+  notice: { padding: "12px 32px", background: "#fdecea", color: "#8a1c12", fontSize: 18, cursor: "pointer" },
+};
