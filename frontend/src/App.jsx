@@ -278,7 +278,7 @@ export default function App() {
       <aside style={s.sidebar}>
         <div style={s.sideHead}>
           <strong>Nexus</strong>
-          <button style={s.link} onClick={logout}>Log out</button>
+          <button style={{ ...s.link, color: "#9bc2b8" }} onClick={logout}>Log out</button>
         </div>
 
         <p style={s.label}>Workspaces</p>
@@ -299,7 +299,7 @@ export default function App() {
 
         {workspace && (
           <>
-            <p style={s.label}>Channels in {workspace.name}</p>
+            <p style={s.label}>Channels</p>
             {channels.map((c) => (
               <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
                 onClick={() => openChannel(c)}># {c.name}</button>
@@ -314,8 +314,8 @@ export default function App() {
 
             <button style={s.item} onClick={createInvite}>Create invite</button>
             {inviteToken && (
-              <div style={{ padding: "0 8px" }}>
-                <small>Send this token. It expires soon and shows only once:</small>
+              <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
+                <small style={{ color: "#9bc2b8" }}>Send this token. It expires soon and shows only once:</small>
                 <input style={s.small} readOnly value={inviteToken} onFocus={(e) => e.target.select()} />
               </div>
             )}
@@ -325,8 +325,12 @@ export default function App() {
 
       <main style={s.main}>
         <header style={s.header}>
-          <strong>{channel ? `# ${channel.name}` : "Pick a channel"}</strong>
-          {channel && <span style={{ color: live ? "#4ade80" : "#fbbf24" }}>{live ? "● Live" : "Connecting…"}</span>}
+          <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
+          {channel && (
+            <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
+              {live ? "● Live" : "Connecting…"}
+            </span>
+          )}
         </header>
 
         {notice && (
@@ -334,9 +338,10 @@ export default function App() {
         )}
 
         <div style={s.messages}>
+          {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
           {messages.map((m) => (
             <div key={m.id} style={s.message}>
-              <small style={{ color: "#94a3b8" }}>
+              <small style={s.sender}>
                 {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
               </small>
               <div>{m.body}</div>
@@ -358,25 +363,27 @@ export default function App() {
 }
 
 const s = {
-  center: { minHeight: "100vh", display: "grid", placeItems: "center", background: "radial-gradient(circle at 30% 20%, #1e2a5a, #0b1020 60%)", color: "#e5e9f5" },
-  card: { display: "grid", gap: 14, width: 340, padding: 28, background: "#141a2e", border: "1px solid #232c4a", borderRadius: 14, boxShadow: "0 20px 50px rgba(0,0,0,.45)" },
-  app: { display: "flex", height: "100vh", color: "#e5e9f5", background: "#0b1020" },
-  sidebar: { width: 280, background: "#0f1428", borderRight: "1px solid #1c2340", padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
-  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, fontSize: 18 },
-  label: { margin: "16px 8px 6px", fontSize: 12, fontWeight: 600, color: "#7c87ad", letterSpacing: ".04em" },
-  item: { textAlign: "left", background: "transparent", color: "#c9d1ea", border: 0, padding: "8px 10px", borderRadius: 8, cursor: "pointer" },
-  active: { background: "#312e81", color: "#fff" },
-  row: { display: "flex", gap: 6, padding: "4px 4px" },
-  small: { flex: 1, minWidth: 0, padding: "8px 10px", borderRadius: 8, border: "1px solid #232c4a", background: "#0b1020", color: "inherit" },
-  smallBtn: { padding: "0 12px", borderRadius: 8, border: 0, background: "#232c4a", color: "inherit", cursor: "pointer" },
-  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#0d1226" },
-  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 22px", borderBottom: "1px solid #1c2340", fontSize: 16 },
-  messages: { flex: 1, overflowY: "auto", padding: "20px 22px", display: "flex", flexDirection: "column", gap: 12 },
-  message: { maxWidth: 620, background: "#161d36", padding: "10px 14px", borderRadius: 12, lineHeight: 1.45, wordBreak: "break-word" },
-  composer: { display: "flex", gap: 10, padding: "14px 22px", borderTop: "1px solid #1c2340" },
-  input: { flex: 1, padding: "11px 14px", borderRadius: 10, border: "1px solid #232c4a", background: "#0b1020", color: "inherit" },
-  button: { padding: "11px 18px", borderRadius: 10, border: 0, background: "#6366f1", color: "white", fontWeight: 600, cursor: "pointer" },
-  link: { background: "transparent", border: 0, color: "#a5b4fc", cursor: "pointer" },
-  error: { margin: 0, color: "#fca5a5" },
-  notice: { padding: "10px 22px", background: "#4c1d1d", color: "#fecaca", cursor: "pointer" },
+  center: { minHeight: "100vh", display: "grid", placeItems: "center", background: "#14302d", color: "#14302d" },
+  card: { display: "grid", gap: 14, width: 340, padding: 28, background: "#ffffff", borderRadius: 16 },
+  app: { display: "flex", height: "100vh", color: "#14302d", background: "#ffffff" },
+  sidebar: { width: 398, background: "#14302d", color: "#eaf3f0", padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 },
+  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 34, fontWeight: 700 },
+  label: { margin: "22px 0 4px", fontSize: 17, fontWeight: 600, color: "#9bc2b8" },
+  item: { textAlign: "left", background: "transparent", color: "#eaf3f0", border: 0, padding: "14px 15px", borderRadius: 12, cursor: "pointer", fontSize: 20 },
+  active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
+  row: { display: "flex", gap: 8 },
+  small: { flex: 1, minWidth: 0, padding: "15px 18px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 19 },
+  smallBtn: { padding: "0 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 19, cursor: "pointer" },
+  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#ffffff" },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "18px 32px", borderBottom: "1px solid #e3e9e7", fontSize: 20 },
+  empty: { margin: 0, color: "#6b8179", fontSize: 20 },
+  messages: { flex: 1, overflowY: "auto", padding: "28px 32px", display: "flex", flexDirection: "column", gap: 14 },
+  message: { maxWidth: 640, background: "#f1f5f3", padding: "12px 16px", borderRadius: 14, lineHeight: 1.45, wordBreak: "break-word" },
+  sender: { color: "#6b8179", fontWeight: 600 },
+  composer: { display: "flex", gap: 10, padding: "16px 32px", borderTop: "1px solid #e3e9e7" },
+  input: { flex: 1, padding: "14px 18px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 18 },
+  button: { padding: "14px 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 18, cursor: "pointer" },
+  link: { background: "transparent", border: 0, color: "#1b665c", cursor: "pointer", fontWeight: 600, fontSize: 16 },
+  error: { margin: 0, color: "#b42318" },
+  notice: { padding: "12px 32px", background: "#fdecea", color: "#8a1c12", cursor: "pointer" },
 };

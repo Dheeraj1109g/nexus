@@ -1,27 +1,16 @@
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap");
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; padding: 0; }
 body {
-  background: #0b1020;
-  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 15px;
+  background: #ffffff;
+  font-family: Figtree, system-ui, "Segoe UI", sans-serif;
+  font-size: 17px;
   -webkit-font-smoothing: antialiased;
 }
 button { font: inherit; }
 input { font: inherit; outline: none; }
-input:focus { border-color: #6366f1 !important; }
-button:hover { filter: brightness(1.15); }
+input:focus { border-color: #e8a33d !important; box-shadow: 0 0 0 2px #e8a33d; }
+button:hover { filter: brightness(1.1); }
 ::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-thumb { background: #27304a; border-radius: 4px; }* { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; padding: 0; }
-body {
-  background: #0b1020;
-  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 15px;
-  -webkit-font-smoothing: antialiased;
-}
-button { font: inherit; }
-input { font: inherit; outline: none; }
-input:focus { border-color: #6366f1 !important; }
-button:hover { filter: brightness(1.15); }
-::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-thumb { background: #27304a; border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: #c9d4d0; border-radius: 4px; }
