@@ -367,7 +367,7 @@ const s = {
   card: { display: "grid", gap: 12, width: 320, padding: 24, background: "#ffffff", borderRadius: 14 },
   app: { display: "flex", height: "100vh", color: "#14302d", background: "#ffffff" },
   sidebar: { width: 280, background: "#14302d", color: "#eaf3f0", padding: 12, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
-  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 15, fontWeight: 700, marginBottom: 4 },
+  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 22, fontWeight: 700, marginBottom: 4 },
   label: { margin: "16px 0 2px", fontSize: 12, fontWeight: 600, color: "#9bc2b8" },
   item: { textAlign: "left", background: "transparent", color: "#eaf3f0", border: 0, padding: "9px 12px", borderRadius: 10, cursor: "pointer", fontSize: 15 },
   active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
@@ -387,3 +387,4 @@ const s = {
   error: { margin: 0, color: "#b42318", fontSize: 14 },
   notice: { padding: "10px 24px", background: "#fdecea", color: "#8a1c12", fontSize: 14, cursor: "pointer" },
 };
+
