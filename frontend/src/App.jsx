@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from "react";
 
 // ---- Change these if your /docs paths differ -------------------------------
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+
 const WS_API = API.replace(/^http/, "ws"); // http -> ws, https -> wss
 const P = {
   login: "/api/v1/auth/login",
   register: "/api/v1/auth/register",
   workspaces: "/api/v1/workspaces",
   join: "/api/v1/workspaces/join",
+  docs: (w) => `/api/v1/workspaces/${w}/docs`,
+  doc: (w, d) => `/api/v1/workspaces/${w}/docs/${d}`,
+  docSocket: (w, d) => `/api/v1/workspaces/${w}/docs/${d}/ws`,
   channels: (w) => `/api/v1/workspaces/${w}/channels`,
   messages: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/messages`,
   invites: (w) => `/api/v1/workspaces/${w}/invites`,
@@ -24,11 +28,21 @@ function errorText(data, fallback) {
   return fallback;
 }
 
+function userIdFromToken(token) {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(part)).sub;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
   const [view, setView] = useState("login"); // login | register
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [authError, setAuthError] = useState("");
 
   const [workspaces, setWorkspaces] = useState([]);
@@ -44,6 +58,17 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState("");
   const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
+
+  const [docs, setDocs] = useState([]);
+  const [doc, setDoc] = useState(null);
+  const [docTitle, setDocTitle] = useState("");
+  const [docContent, setDocContent] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [newDoc, setNewDoc] = useState("");
+  const [docLive, setDocLive] = useState(false);
+  const versionRef = useRef(0);
+  const dirtyRef = useRef(false);
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
@@ -82,7 +107,11 @@ export default function App() {
       const res = await fetch(API + (view === "login" ? P.login : P.register), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(
+          view === "login"
+            ? { email, password }
+            : { email, password, display_name: displayName.trim() }
+        ),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(errorText(data, "Could not continue."));
@@ -137,6 +166,8 @@ export default function App() {
     setChannel(null);
     setMessages([]);
     setInviteToken("");
+    setDoc(null);
+    loadDocs(w.id);
     try {
       setChannels(list(await api(P.channels(w.id))));
     } catch (err) {
@@ -167,12 +198,103 @@ export default function App() {
     }
   }
 
+  // ---- Docs ----------------------------------------------------------------
+  async function loadDocs(workspaceId) {
+    try {
+      setDocs(list(await api(P.docs(workspaceId))));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  function applyDoc(d) {
+    setDocTitle(d.title);
+    setDocContent(d.content);
+    versionRef.current = d.version;
+    dirtyRef.current = false;
+    setDirty(false);
+    setConflict(false);
+  }
+
+  async function openDoc(d) {
+    setChannel(null);
+    setMessages([]);
+    try {
+      const full = await api(P.doc(workspace.id, d.id));
+      setDoc(full);
+      applyDoc(full);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function createDoc(e) {
+    e.preventDefault();
+    const title = newDoc.trim();
+    if (!title) return;
+    try {
+      const created = await api(P.docs(workspace.id), {
+        method: "POST",
+        body: JSON.stringify({ title, content: "" }),
+      });
+      setNewDoc("");
+      loadDocs(workspace.id);
+      setChannel(null);
+      setMessages([]);
+      setDoc(created);
+      applyDoc(created);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function saveDoc() {
+    try {
+      const saved = await api(P.doc(workspace.id, doc.id), {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: docTitle.trim() || doc.title,
+          content: docContent,
+          base_version: versionRef.current,
+        }),
+      });
+      applyDoc(saved);
+      setDoc(saved);
+      loadDocs(workspace.id);
+    } catch (err) {
+      if (err.message.startsWith("Someone else")) setConflict(true);
+      setNotice(err.message);
+    }
+  }
+
+  async function loadLatest() {
+    try {
+      const latest = await api(P.doc(workspace.id, doc.id));
+      setDoc(latest);
+      applyDoc(latest);
+      setNotice("");
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function deleteDoc() {
+    try {
+      await api(P.doc(workspace.id, doc.id), { method: "DELETE" });
+      setDoc(null);
+      loadDocs(workspace.id);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
   // ---- Messages ------------------------------------------------------------
   function addMessage(m) {
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
   }
 
   async function openChannel(c) {
+    setDoc(null);
     setChannel(c);
     setMessages([]);
     try {
@@ -222,6 +344,57 @@ export default function App() {
     };
   }, [token, workspace?.id, channel?.id]);
 
+  // One socket per open document; reconnect every 3 seconds if it drops
+  useEffect(() => {
+    if (!token || !workspace || !doc) return;
+    const myId = userIdFromToken(token);
+    let closed = false;
+    let retry;
+    let current;
+
+    function connect() {
+      current = new WebSocket(
+        `${WS_API}${P.docSocket(workspace.id, doc.id)}?token=${encodeURIComponent(token)}`
+      );
+      current.onopen = () => setDocLive(true);
+      current.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        if (data.event === "doc.deleted") {
+          setNotice("This document was deleted.");
+          setDoc(null);
+          loadDocs(workspace.id);
+          return;
+        }
+        if (data.event !== "doc.updated" || data.by === myId) return;
+        if (data.doc.version <= versionRef.current) return;
+        if (dirtyRef.current) {
+          setConflict(true);
+          setNotice("Someone else saved a newer version. Load it, or keep typing and your save will be rejected.");
+        } else {
+          applyDoc(data.doc);
+        }
+      };
+      current.onclose = (e) => {
+        setDocLive(false);
+        if (closed) return;
+        if (e.code === 4401) return logout();
+        if (e.code === 4403 || e.code === 4404) {
+          setNotice("You do not have access to this document.");
+          return;
+        }
+        retry = setTimeout(connect, 3000);
+      };
+    }
+
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      current?.close();
+      setDocLive(false);
+    };
+  }, [token, workspace?.id, doc?.id]);
+
   async function sendMessage(e) {
     e.preventDefault();
     const body = draft.trim();
@@ -258,6 +431,10 @@ export default function App() {
       <div style={s.center}>
         <form onSubmit={submitAuth} style={s.card}>
           <h2 style={{ margin: 0 }}>{view === "login" ? "Log in to Nexus" : "Create your account"}</h2>
+          {view === "register" && (
+            <input style={s.input} placeholder="Your name" value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)} required />
+          )}
           <input style={s.input} type="email" placeholder="Email" value={email}
             onChange={(e) => setEmail(e.target.value)} required />
           <input style={s.input} type="password" placeholder="Password" value={password}
@@ -312,6 +489,17 @@ export default function App() {
               <button style={s.smallBtn}>Add</button>
             </form>
 
+            <p style={s.label}>Docs</p>
+            {docs.map((d) => (
+              <button key={d.id} style={{ ...s.item, ...(doc?.id === d.id ? s.active : {}) }}
+                onClick={() => openDoc(d)}>{d.title}</button>
+            ))}
+            <form onSubmit={createDoc} style={s.row}>
+              <input style={s.small} placeholder="New doc" value={newDoc}
+                onChange={(e) => setNewDoc(e.target.value)} />
+              <button style={s.smallBtn}>Add</button>
+            </form>
+
             <button style={s.item} onClick={createInvite}>Create invite</button>
             {inviteToken && (
               <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
@@ -324,38 +512,61 @@ export default function App() {
       </aside>
 
       <main style={s.main}>
-        <header style={s.header}>
-          <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
-          {channel && (
-            <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
-              {live ? "● Live" : "Connecting…"}
-            </span>
-          )}
-        </header>
+        {doc ? (
+          <>
+            <header style={s.header}>
+              <input style={s.docTitle} value={docTitle}
+                onChange={(e) => { setDocTitle(e.target.value); dirtyRef.current = true; setDirty(true); }} />
+              <span style={{ display: "flex", gap: 16, alignItems: "center" }}>
+                <span style={{ color: docLive ? "#1b8a5a" : "#b7791f", fontWeight: 600, fontSize: 16 }}>
+                  {docLive ? "● Live" : "Connecting…"}
+                </span>
+                {dirty && <span style={{ color: "#6b8179", fontSize: 16 }}>Unsaved</span>}
+                {conflict && <button style={s.link} onClick={loadLatest}>Load latest</button>}
+                <button style={s.button} onClick={saveDoc}>Save</button>
+                <button style={s.link} onClick={deleteDoc}>Delete</button>
+              </span>
+            </header>
+            {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
+            <textarea style={s.editor} value={docContent} placeholder="Start writing…"
+              onChange={(e) => { setDocContent(e.target.value); dirtyRef.current = true; setDirty(true); }} />
+          </>
+        ) : (
+          <>
+            <header style={s.header}>
+              <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
+              {channel && (
+                <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
+                  {live ? "● Live" : "Connecting…"}
+                </span>
+              )}
+            </header>
 
-        {notice && (
-          <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
-        )}
+            {notice && (
+              <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
+            )}
 
-        <div style={s.messages}>
-          {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
-          {messages.map((m) => (
-            <div key={m.id} style={s.message}>
-              <small style={s.sender}>
-                {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
-              </small>
-              <div>{m.body}</div>
+            <div style={s.messages}>
+              {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
+              {messages.map((m) => (
+                <div key={m.id} style={s.message}>
+                  <small style={s.sender}>
+                    {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
+                  </small>
+                  <div>{m.body}</div>
+                </div>
+              ))}
+              <div ref={bottomRef} />
             </div>
-          ))}
-          <div ref={bottomRef} />
-        </div>
 
-        {channel && (
-          <form onSubmit={sendMessage} style={s.composer}>
-            <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
-              onChange={(e) => setDraft(e.target.value)} />
-            <button style={s.button}>Send</button>
-          </form>
+            {channel && (
+              <form onSubmit={sendMessage} style={s.composer}>
+                <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
+                  onChange={(e) => setDraft(e.target.value)} />
+                <button style={s.button}>Send</button>
+              </form>
+            )}
+          </>
         )}
       </main>
     </div>
@@ -389,4 +600,6 @@ const s = {
   link: { background: "transparent", border: 0, color: "#1b665c", cursor: "pointer", fontWeight: 600, fontSize: 18 },
   error: { margin: 0, color: "#b42318", fontSize: 18 },
   notice: { padding: "12px 32px", background: "#fdecea", color: "#8a1c12", fontSize: 18, cursor: "pointer" },
+  docTitle: { flex: 1, minWidth: 0, border: 0, boxShadow: "none", background: "transparent", color: "#14302d", fontSize: 22, fontWeight: 700 },
+  editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: "#14302d", background: "#ffffff" },
 };
