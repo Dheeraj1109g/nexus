@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import GoogleButton from "./GoogleButton";
 
 // ---- Change these if your /docs paths differ -------------------------------
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
@@ -294,7 +295,7 @@ export default function App() {
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
   }
 
-    async function openChannel(c) {
+  async function openChannel(c) {
     setDoc(null);
     try {
       await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
@@ -497,6 +498,15 @@ export default function App() {
             onClick={() => { setView(view === "login" ? "register" : "login"); setAuthError(""); }}>
             {view === "login" ? "Create an account" : "I already have an account"}
           </button>
+          {view === "login" && (
+            <GoogleButton
+              api={API}
+              onSuccess={(t) => {
+                localStorage.setItem("token", t);
+                setToken(t);
+              }}
+            />
+          )}
         </form>
       </div>
     );

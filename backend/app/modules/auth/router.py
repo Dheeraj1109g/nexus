@@ -1,5 +1,13 @@
+import secrets
+
+from google.auth.transport import requests as g_requests
+from google.oauth2 import id_token
+from pydantic import BaseModel
+from sqlalchemy import select
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
 
 from app.core.config import get_settings
 from app.core.database import get_session
@@ -85,3 +93,44 @@ async def logout(
 @router.get("/me", response_model=UserResponse)
 async def me(user: User = Depends(get_current_user)):
     return user
+
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str
+
+
+@router.post("/google", response_model=TokenResponse)
+async def google_login(
+    data: GoogleLoginRequest,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+):
+    settings = get_settings()
+    try:
+        info = id_token.verify_oauth2_token(
+            data.credential, g_requests.Request(), settings.google_client_id
+        )
+    except ValueError:
+        raise HTTPException(401, "Invalid Google token")
+    if not info.get("email_verified"):
+        raise HTTPException(401, "Google email not verified")
+
+    email = info["email"].lower()
+    user = (
+        await session.execute(select(User).where(User.email == email))
+    ).scalar_one_or_none()
+    if user is None:
+        user = await service.register_user(
+            session,
+            RegisterRequest(
+                email=email,
+                password=secrets.token_urlsafe(32),
+                display_name=info.get("name") or email.split("@")[0],
+            ),
+        )
+
+    refresh_token = tokens.add_refresh_token(session, user.id)
+    await session.commit()
+    set_refresh_cookie(response, refresh_token)
+    return TokenResponse(access_token=create_access_token(user.id))

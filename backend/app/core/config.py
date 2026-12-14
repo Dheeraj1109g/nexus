@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
     cookie_secure: bool = True
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
+    google_client_id: str = ""
 
     database_url: str  # required: fails if missing
     redis_url: str = "redis://127.0.0.1:16379/0"
