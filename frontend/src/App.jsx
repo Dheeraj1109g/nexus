@@ -294,17 +294,22 @@ export default function App() {
   }
 
   async function openChannel(c) {
-    setDoc(null);
-    setChannel(c);
-    setMessages([]);
-    try {
-      const data = list(await api(P.messages(workspace.id, c.id)));
-      // Show oldest first, whichever order the server returns
-      setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
-    } catch (err) {
-      setNotice(err.message);
-    }
+  setDoc(null);
+  try {
+    await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
+  } catch (err) {
+    setNotice(err.message);
   }
+  setChannel(c);
+  setMessages([]);
+  try {
+    const data = list(await api(P.messages(workspace.id, c.id)));
+    // Show oldest first, whichever order the server returns
+    setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+  } catch (err) {
+    setNotice(err.message);
+  }
+}
 
   // One socket per open channel; reconnect every 3 seconds if it drops
   useEffect(() => {
