@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import DateTime, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
@@ -63,6 +63,22 @@ class Message(Base):
         DateTime(timezone=True), nullable=True
     )
     
+    # loaded together with the message, so responses can include it
+    file: Mapped["Attachment | None"] = relationship(lazy="selectin")
+
+
+class Attachment(Base):
+    __tablename__ = "attachments"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    filename: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int]
+    # deferred: the bytes are only read when someone downloads the file
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
 class Reaction(Base):
     __tablename__ = "reactions"
 

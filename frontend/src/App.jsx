@@ -14,6 +14,7 @@ const P = {
   docSocket: (w, d) => `/api/v1/workspaces/${w}/docs/${d}/ws`,
   channels: (w) => `/api/v1/workspaces/${w}/channels`,
   messages: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/messages`,
+  files: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/files`,
   invites: (w) => `/api/v1/workspaces/${w}/invites`,
   socket: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/ws`,
 };
@@ -293,23 +294,23 @@ export default function App() {
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
   }
 
-  async function openChannel(c) {
-  setDoc(null);
-  try {
-    await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
-  } catch (err) {
-    setNotice(err.message);
+    async function openChannel(c) {
+    setDoc(null);
+    try {
+      await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
+    } catch (err) {
+      setNotice(err.message);
+    }
+    setChannel(c);
+    setMessages([]);
+    try {
+      const data = list(await api(P.messages(workspace.id, c.id)));
+      // Show oldest first, whichever order the server returns
+      setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+    } catch (err) {
+      setNotice(err.message);
+    }
   }
-  setChannel(c);
-  setMessages([]);
-  try {
-    const data = list(await api(P.messages(workspace.id, c.id)));
-    // Show oldest first, whichever order the server returns
-    setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
-  } catch (err) {
-    setNotice(err.message);
-  }
-}
 
   // One socket per open channel; reconnect every 3 seconds if it drops
   useEffect(() => {
@@ -399,6 +400,52 @@ export default function App() {
       setDocLive(false);
     };
   }, [token, workspace?.id, doc?.id]);
+
+  // ---- Files ---------------------------------------------------------------
+  async function uploadFile(e) {
+    const input = e.target;
+    const file = input.files[0];
+    if (!file) return;
+    input.value = ""; // lets you pick the same file again
+    if (file.size > 5 * 1024 * 1024) {
+      setNotice("File is too large (limit 5 MB).");
+      return;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      // not api(): the browser must set the Content-Type for file uploads
+      const res = await fetch(`${API}${P.files(workspace.id, channel.id)}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      if (res.status === 401) return logout();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(errorText(data, `Upload failed (${res.status})`));
+      addMessage(data);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function downloadFile(m) {
+    try {
+      const res = await fetch(`${API}${P.files(workspace.id, m.channel_id)}/${m.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) return logout();
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = m.file.filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
 
   async function sendMessage(e) {
     e.preventDefault();
@@ -558,7 +605,13 @@ export default function App() {
                   <small style={s.sender}>
                     {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
                   </small>
-                  <div>{m.body}</div>
+                  {m.file ? (
+                    <button style={s.link} onClick={() => downloadFile(m)}>
+                      📎 {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
+                    </button>
+                  ) : (
+                    <div>{m.body}</div>
+                  )}
                 </div>
               ))}
               <div ref={bottomRef} />
@@ -566,6 +619,10 @@ export default function App() {
 
             {channel && (
               <form onSubmit={sendMessage} style={s.composer}>
+                <label style={{ ...s.link, alignSelf: "center" }}>
+                  📎 Attach
+                  <input type="file" hidden onChange={uploadFile} />
+                </label>
                 <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
                   onChange={(e) => setDraft(e.target.value)} />
                 <button style={s.button}>Send</button>

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
+from app.modules.messaging.files_router import router as files_router
 from app.modules.messaging.messages_router import router as messages_router
 from app.modules.messaging.pins_router import router as pins_router
 from app.modules.messaging.reactions_router import router as reactions_router
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
         comments_router,
         channels_router,
         messages_router,
+        files_router,
         ws_router,
         reactions_router,
         search_router,
