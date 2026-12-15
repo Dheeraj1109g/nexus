@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import GoogleButton from "./GoogleButton";
 
 // ---- Change these if your /docs paths differ -------------------------------
@@ -8,6 +8,7 @@ const WS_API = API.replace(/^http/, "ws"); // http -> ws, https -> wss
 const P = {
   login: "/api/v1/auth/login",
   register: "/api/v1/auth/register",
+  me: "/api/v1/auth/me",
   workspaces: "/api/v1/workspaces",
   join: "/api/v1/workspaces/join",
   docs: (w) => `/api/v1/workspaces/${w}/docs`,
@@ -21,7 +22,10 @@ const P = {
 };
 // -----------------------------------------------------------------------------
 
+const MAX_UPLOAD = 5 * 1024 * 1024;
+
 const list = (d) => (Array.isArray(d) ? d : d?.items || []);
+const isImage = (name = "") => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
 
 function errorText(data, fallback) {
   const d = data?.detail;
@@ -39,13 +43,66 @@ function userIdFromToken(token) {
   }
 }
 
+function timeOf(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function dayOf(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+// Loads an image with the login token and shows it inline
+function ImageThumb({ url, token, filename, onDownload, muted }) {
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let objectUrl = "";
+    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("bad"))))
+      .then((blob) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url, token]);
+
+  if (failed) return <button style={linkReset} onClick={onDownload}>📎 {filename}</button>;
+  if (!src) return <div style={{ color: muted, fontSize: 18 }}>Loading image…</div>;
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <img
+        src={src}
+        alt={filename}
+        onClick={() => window.open(src, "_blank")}
+        style={{ maxWidth: 340, maxHeight: 300, borderRadius: 10, cursor: "zoom-in", display: "block" }}
+      />
+      <button style={{ ...linkReset, fontSize: 16 }} onClick={onDownload}>⬇ {filename}</button>
+    </div>
+  );
+}
+const linkReset = { background: "transparent", border: 0, color: "inherit", cursor: "pointer", fontWeight: 600, padding: 0, textAlign: "left" };
+
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
+  const [me, setMe] = useState(null);
   const [view, setView] = useState("login"); // login | register
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [authError, setAuthError] = useState("");
+
+  const [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 800);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [workspaces, setWorkspaces] = useState([]);
   const [workspace, setWorkspace] = useState(null);
@@ -60,6 +117,16 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState("");
   const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [msgSearch, setMsgSearch] = useState("");
+
+  const [progress, setProgress] = useState(null); // { name, pct }
+  const [dragging, setDragging] = useState(false);
+  const dragCount = useRef(0);
+  const [notifPerm, setNotifPerm] = useState(
+    "Notification" in window ? Notification.permission : "unsupported"
+  );
+  const unreadRef = useRef(0);
 
   const [docs, setDocs] = useState([]);
   const [doc, setDoc] = useState(null);
@@ -69,18 +136,39 @@ export default function App() {
   const [conflict, setConflict] = useState(false);
   const [newDoc, setNewDoc] = useState("");
   const [docLive, setDocLive] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [autosave, setAutosave] = useState(localStorage.getItem("autosave") !== "off");
   const versionRef = useRef(0);
   const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const draftRef = useRef({ title: "", content: "" });
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
 
+  const t = themes[theme];
+  const s = makeStyles(t, isMobile);
+  const myId = userIdFromToken(token);
+
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    localStorage.setItem("theme", next);
+  }
+
+  function closeIfMobile() {
+    if (isMobile) setSidebarOpen(false);
+  }
+
   function logout() {
     localStorage.removeItem("token");
     setToken("");
+    setMe(null);
     setWorkspace(null);
     setChannel(null);
     setMessages([]);
+    setDoc(null);
   }
 
   async function api(path, options = {}) {
@@ -169,6 +257,7 @@ export default function App() {
     setMessages([]);
     setInviteToken("");
     setDoc(null);
+    setFilter("");
     loadDocs(w.id);
     try {
       setChannels(list(await api(P.channels(w.id))));
@@ -200,6 +289,15 @@ export default function App() {
     }
   }
 
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(inviteToken);
+      setNotice("Invite token copied.");
+    } catch {
+      setNotice("Could not copy. Select the token and press Ctrl+C.");
+    }
+  }
+
   // ---- Docs ----------------------------------------------------------------
   async function loadDocs(workspaceId) {
     try {
@@ -212,6 +310,7 @@ export default function App() {
   function applyDoc(d) {
     setDocTitle(d.title);
     setDocContent(d.content);
+    draftRef.current = { title: d.title, content: d.content };
     versionRef.current = d.version;
     dirtyRef.current = false;
     setDirty(false);
@@ -225,6 +324,7 @@ export default function App() {
       const full = await api(P.doc(workspace.id, d.id));
       setDoc(full);
       applyDoc(full);
+      closeIfMobile();
     } catch (err) {
       setNotice(err.message);
     }
@@ -245,27 +345,46 @@ export default function App() {
       setMessages([]);
       setDoc(created);
       applyDoc(created);
+      closeIfMobile();
     } catch (err) {
       setNotice(err.message);
     }
   }
 
+  // Saves what is in the editor right now. If you kept typing while the save
+  // was in flight, your newer text is kept and saved again after.
   async function saveDoc() {
+    if (!doc || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    const sent = { title: draftRef.current.title, content: draftRef.current.content };
     try {
       const saved = await api(P.doc(workspace.id, doc.id), {
         method: "PATCH",
         body: JSON.stringify({
-          title: docTitle.trim() || doc.title,
-          content: docContent,
+          title: sent.title.trim() || doc.title,
+          content: sent.content,
           base_version: versionRef.current,
         }),
       });
-      applyDoc(saved);
+      versionRef.current = saved.version;
       setDoc(saved);
       loadDocs(workspace.id);
+      const unchanged =
+        draftRef.current.title === sent.title && draftRef.current.content === sent.content;
+      if (unchanged) {
+        dirtyRef.current = false;
+        setDirty(false);
+        setConflict(false);
+      } else {
+        setTick((n) => n + 1);
+      }
     } catch (err) {
       if (err.message.startsWith("Someone else")) setConflict(true);
       setNotice(err.message);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   }
 
@@ -290,6 +409,18 @@ export default function App() {
     }
   }
 
+  function toggleAutosave(on) {
+    setAutosave(on);
+    localStorage.setItem("autosave", on ? "on" : "off");
+  }
+
+  // Autosave 1.5 seconds after you stop typing
+  useEffect(() => {
+    if (!doc || !dirty || conflict || !autosave) return;
+    const timer = setTimeout(saveDoc, 1500);
+    return () => clearTimeout(timer);
+  }, [docTitle, docContent, dirty, conflict, autosave, tick]);
+
   // ---- Messages ------------------------------------------------------------
   function addMessage(m) {
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
@@ -297,6 +428,7 @@ export default function App() {
 
   async function openChannel(c) {
     setDoc(null);
+    setMsgSearch("");
     try {
       await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
     } catch (err) {
@@ -304,6 +436,7 @@ export default function App() {
     }
     setChannel(c);
     setMessages([]);
+    closeIfMobile();
     try {
       const data = list(await api(P.messages(workspace.id, c.id)));
       // Show oldest first, whichever order the server returns
@@ -316,6 +449,7 @@ export default function App() {
   // One socket per open channel; reconnect every 3 seconds if it drops
   useEffect(() => {
     if (!token || !workspace || !channel) return;
+    const myIdHere = userIdFromToken(token);
     let closed = false;
     let retry;
 
@@ -327,7 +461,19 @@ export default function App() {
       ws.onopen = () => setLive(true);
       ws.onmessage = (e) => {
         const data = JSON.parse(e.data);
-        if (data.event === "message.created") addMessage(data.message);
+        if (data.event !== "message.created") return;
+        const m = data.message;
+        addMessage(m);
+        // Tab in the background: count unread and show a notification
+        if (document.hidden && m.user_id !== myIdHere) {
+          unreadRef.current += 1;
+          document.title = `(${unreadRef.current}) Nexus`;
+          if ("Notification" in window && Notification.permission === "granted") {
+            new Notification(`#${channel.name}`, {
+              body: `${m.user_name || "Someone"}: ${m.file ? "sent a file" : m.body}`,
+            });
+          }
+        }
       };
       ws.onclose = (e) => {
         setLive(false);
@@ -354,7 +500,7 @@ export default function App() {
   // One socket per open document; reconnect every 3 seconds if it drops
   useEffect(() => {
     if (!token || !workspace || !doc) return;
-    const myId = userIdFromToken(token);
+    const myIdHere = userIdFromToken(token);
     let closed = false;
     let retry;
     let current;
@@ -372,7 +518,7 @@ export default function App() {
           loadDocs(workspace.id);
           return;
         }
-        if (data.event !== "doc.updated" || data.by === myId) return;
+        if (data.event !== "doc.updated" || data.by === myIdHere) return;
         if (data.doc.version <= versionRef.current) return;
         if (dirtyRef.current) {
           setConflict(true);
@@ -403,30 +549,77 @@ export default function App() {
   }, [token, workspace?.id, doc?.id]);
 
   // ---- Files ---------------------------------------------------------------
-  async function uploadFile(e) {
-    const input = e.target;
-    const file = input.files[0];
-    if (!file) return;
-    input.value = ""; // lets you pick the same file again
-    if (file.size > 5 * 1024 * 1024) {
-      setNotice("File is too large (limit 5 MB).");
-      return;
+  // XMLHttpRequest instead of fetch, because fetch cannot report upload progress
+  function xhrUpload(file) {
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append("file", file);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${API}${P.files(workspace.id, channel.id)}`);
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) setProgress({ name: file.name, pct: Math.round((e.loaded / e.total) * 100) });
+      };
+      xhr.onload = () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+        if (xhr.status === 401) {
+          logout();
+          return reject(new Error("Session expired. Log in again."));
+        }
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+        reject(new Error(errorText(data, `Upload failed (${xhr.status})`)));
+      };
+      xhr.onerror = () => reject(new Error("Cannot reach the server."));
+      xhr.send(form);
+    });
+  }
+
+  async function sendFiles(files) {
+    if (!channel) return;
+    for (const file of files) {
+      if (file.size > MAX_UPLOAD) {
+        setNotice(`${file.name} is too large (limit 5 MB).`);
+        continue;
+      }
+      setProgress({ name: file.name, pct: 0 });
+      try {
+        addMessage(await xhrUpload(file));
+      } catch (err) {
+        setNotice(err.message);
+      }
     }
-    const form = new FormData();
-    form.append("file", file);
-    try {
-      // not api(): the browser must set the Content-Type for file uploads
-      const res = await fetch(`${API}${P.files(workspace.id, channel.id)}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-      });
-      if (res.status === 401) return logout();
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(errorText(data, `Upload failed (${res.status})`));
-      addMessage(data);
-    } catch (err) {
-      setNotice(err.message);
+    setProgress(null);
+  }
+
+  function pickFiles(e) {
+    const files = [...e.target.files];
+    e.target.value = ""; // lets you pick the same file again
+    sendFiles(files);
+  }
+
+  function onDragEnter(e) {
+    if (!channel) return;
+    e.preventDefault();
+    dragCount.current += 1;
+    setDragging(true);
+  }
+  function onDragLeave() {
+    dragCount.current = Math.max(0, dragCount.current - 1);
+    if (dragCount.current === 0) setDragging(false);
+  }
+  function onDrop(e) {
+    if (!channel) return;
+    e.preventDefault();
+    dragCount.current = 0;
+    setDragging(false);
+    sendFiles([...e.dataTransfer.files]);
+  }
+  function onPaste(e) {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) {
+      e.preventDefault();
+      sendFiles(files);
     }
   }
 
@@ -470,13 +663,45 @@ export default function App() {
     }
   }
 
+  async function enableNotifications() {
+    if (!("Notification" in window)) return setNotice("This browser does not support notifications.");
+    const result = await Notification.requestPermission();
+    setNotifPerm(result);
+    setNotice(result === "granted" ? "Notifications are on." : "Notifications are blocked in your browser settings.");
+  }
+
+  // ---- Small effects -------------------------------------------------------
   useEffect(() => {
-    if (token) loadWorkspaces();
+    if (!token) return;
+    loadWorkspaces();
+    api(P.me).then(setMe).catch(() => {});
   }, [token]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 800);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Clear the unread count in the tab title when you come back
+  useEffect(() => {
+    const reset = () => {
+      if (!document.hidden) {
+        unreadRef.current = 0;
+        document.title = "Nexus";
+      }
+    };
+    document.addEventListener("visibilitychange", reset);
+    window.addEventListener("focus", reset);
+    return () => {
+      document.removeEventListener("visibilitychange", reset);
+      window.removeEventListener("focus", reset);
+    };
+  }, []);
 
   // ---- Screens -------------------------------------------------------------
   if (!token) {
@@ -498,92 +723,147 @@ export default function App() {
             onClick={() => { setView(view === "login" ? "register" : "login"); setAuthError(""); }}>
             {view === "login" ? "Create an account" : "I already have an account"}
           </button>
-          {view === "login" && (
-            <GoogleButton
-              api={API}
-              onSuccess={(t) => {
-                localStorage.setItem("token", t);
-                setToken(t);
-              }}
-            />
-          )}
+          <GoogleButton
+            api={API}
+            onSuccess={(tk) => {
+              localStorage.setItem("token", tk);
+              setToken(tk);
+            }}
+          />
+          <button type="button" style={s.link} onClick={toggleTheme}>
+            {theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}
+          </button>
         </form>
       </div>
     );
   }
 
+  const q = filter.trim().toLowerCase();
+  const shownChannels = q ? channels.filter((c) => c.name.toLowerCase().includes(q)) : channels;
+  const shownDocs = q ? docs.filter((d) => d.title.toLowerCase().includes(q)) : docs;
+
+  const mq = msgSearch.trim().toLowerCase();
+  const shownMessages = mq
+    ? messages.filter(
+        (m) =>
+          (m.body || "").toLowerCase().includes(mq) ||
+          (m.file?.filename || "").toLowerCase().includes(mq) ||
+          (m.user_name || "").toLowerCase().includes(mq)
+      )
+    : messages;
+
+  const words = docContent.trim() ? docContent.trim().split(/\s+/).length : 0;
+  const hamburger = isMobile && (
+    <button type="button" style={s.link} onClick={() => setSidebarOpen(true)}>☰</button>
+  );
+
   return (
     <div style={s.app}>
-      <aside style={s.sidebar}>
-        <div style={s.sideHead}>
-          <strong>Nexus</strong>
-          <button style={{ ...s.link, color: "#9bc2b8" }} onClick={logout}>Log out</button>
-        </div>
+      {isMobile && sidebarOpen && <div style={s.backdrop} onClick={() => setSidebarOpen(false)} />}
 
-        <p style={s.label}>Workspaces</p>
-        {workspaces.map((w) => (
-          <button key={w.id} style={{ ...s.item, ...(workspace?.id === w.id ? s.active : {}) }}
-            onClick={() => openWorkspace(w)}>{w.name}</button>
-        ))}
-        <form onSubmit={createWorkspace} style={s.row}>
-          <input style={s.small} placeholder="New workspace" value={newWorkspace}
-            onChange={(e) => setNewWorkspace(e.target.value)} />
-          <button style={s.smallBtn}>Add</button>
-        </form>
-        <form onSubmit={joinWorkspace} style={s.row}>
-          <input style={s.small} placeholder="Invite token" value={joinToken}
-            onChange={(e) => setJoinToken(e.target.value)} />
-          <button style={s.smallBtn}>Join</button>
-        </form>
+      {(!isMobile || sidebarOpen) && (
+        <aside style={s.sidebar}>
+          <div style={s.sideHead}>
+            <strong>Nexus</strong>
+            <button style={{ ...s.link, color: t.sideMuted }} onClick={logout}>Log out</button>
+          </div>
+          {me && <p style={s.me}>Signed in as {me.display_name}</p>}
 
-        {workspace && (
-          <>
-            <p style={s.label}>Channels</p>
-            {channels.map((c) => (
-              <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
-                onClick={() => openChannel(c)}># {c.name}</button>
-            ))}
-            <form onSubmit={createChannel} style={s.row}>
-              <input style={s.small} placeholder="new-channel" value={newChannel}
-                onChange={(e) =>
-                  setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
-                } />
-              <button style={s.smallBtn}>Add</button>
-            </form>
+          <p style={s.label}>Workspaces</p>
+          {workspaces.map((w) => (
+            <button key={w.id} style={{ ...s.item, ...(workspace?.id === w.id ? s.active : {}) }}
+              onClick={() => openWorkspace(w)}>{w.name}</button>
+          ))}
+          <form onSubmit={createWorkspace} style={s.row}>
+            <input style={s.small} placeholder="New workspace" value={newWorkspace}
+              onChange={(e) => setNewWorkspace(e.target.value)} />
+            <button style={s.smallBtn}>Add</button>
+          </form>
+          <form onSubmit={joinWorkspace} style={s.row}>
+            <input style={s.small} placeholder="Invite token" value={joinToken}
+              onChange={(e) => setJoinToken(e.target.value)} />
+            <button style={s.smallBtn}>Join</button>
+          </form>
 
-            <p style={s.label}>Docs</p>
-            {docs.map((d) => (
-              <button key={d.id} style={{ ...s.item, ...(doc?.id === d.id ? s.active : {}) }}
-                onClick={() => openDoc(d)}>{d.title}</button>
-            ))}
-            <form onSubmit={createDoc} style={s.row}>
-              <input style={s.small} placeholder="New doc" value={newDoc}
-                onChange={(e) => setNewDoc(e.target.value)} />
-              <button style={s.smallBtn}>Add</button>
-            </form>
+          {workspace && (
+            <>
+              <input style={{ ...s.small, flex: "none", marginTop: 14 }} placeholder="Filter channels and docs"
+                value={filter} onChange={(e) => setFilter(e.target.value)} />
 
-            <button style={s.item} onClick={createInvite}>Create invite</button>
-            {inviteToken && (
-              <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
-                <small style={{ color: "#9bc2b8" }}>Send this token. It expires soon and shows only once:</small>
-                <input style={s.small} readOnly value={inviteToken} onFocus={(e) => e.target.select()} />
-              </div>
+              <p style={s.label}>Channels</p>
+              {shownChannels.map((c) => (
+                <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
+                  onClick={() => openChannel(c)}># {c.name}</button>
+              ))}
+              <form onSubmit={createChannel} style={s.row}>
+                <input style={s.small} placeholder="new-channel" value={newChannel}
+                  onChange={(e) =>
+                    setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
+                  } />
+                <button style={s.smallBtn}>Add</button>
+              </form>
+
+              <p style={s.label}>Docs</p>
+              {shownDocs.map((d) => (
+                <button key={d.id} style={{ ...s.item, ...(doc?.id === d.id ? s.active : {}) }}
+                  onClick={() => openDoc(d)}>{d.title}</button>
+              ))}
+              <form onSubmit={createDoc} style={s.row}>
+                <input style={s.small} placeholder="New doc" value={newDoc}
+                  onChange={(e) => setNewDoc(e.target.value)} />
+                <button style={s.smallBtn}>Add</button>
+              </form>
+
+              <button style={s.item} onClick={createInvite}>Create invite</button>
+              {inviteToken && (
+                <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
+                  <small style={{ color: t.sideMuted }}>Send this token. It expires soon and shows only once:</small>
+                  <div style={s.row}>
+                    <input style={s.small} readOnly value={inviteToken} onFocus={(e) => e.target.select()} />
+                    <button type="button" style={s.smallBtn} onClick={copyInvite}>Copy</button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          <div style={{ marginTop: "auto", paddingTop: 20, display: "grid", gap: 4 }}>
+            <button style={s.item} onClick={toggleTheme}>
+              {theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}
+            </button>
+            {notifPerm === "default" && (
+              <button style={s.item} onClick={enableNotifications}>🔔 Enable notifications</button>
             )}
-          </>
-        )}
-      </aside>
+          </div>
+        </aside>
+      )}
 
       <main style={s.main}>
         {doc ? (
           <>
             <header style={s.header}>
-              <input style={s.docTitle} value={docTitle}
-                onChange={(e) => { setDocTitle(e.target.value); dirtyRef.current = true; setDirty(true); }} />
-              <span style={{ display: "flex", gap: 16, alignItems: "center" }}>
+              <span style={s.headLeft}>
+                {hamburger}
+                <input style={s.docTitle} value={docTitle}
+                  onChange={(e) => {
+                    setDocTitle(e.target.value);
+                    draftRef.current.title = e.target.value;
+                    dirtyRef.current = true;
+                    setDirty(true);
+                  }} />
+              </span>
+              <span style={s.headRight}>
                 <span style={{ color: docLive ? "#1b8a5a" : "#b7791f", fontWeight: 600, fontSize: 16 }}>
                   {docLive ? "● Live" : "Connecting…"}
                 </span>
-                {dirty && <span style={{ color: "#6b8179", fontSize: 16 }}>Unsaved</span>}
+                <span style={{ color: t.muted, fontSize: 16 }}>{words} words</span>
+                <span style={{ color: t.muted, fontSize: 16 }}>
+                  {saving ? "Saving…" : dirty ? "Unsaved" : "Saved"}
+                </span>
+                <label style={{ ...s.link, display: "flex", gap: 6, alignItems: "center" }}>
+                  <input type="checkbox" checked={autosave} onChange={(e) => toggleAutosave(e.target.checked)} />
+                  Autosave
+                </label>
                 {conflict && <button style={s.link} onClick={loadLatest}>Load latest</button>}
                 <button style={s.button} onClick={saveDoc}>Save</button>
                 <button style={s.link} onClick={deleteDoc}>Delete</button>
@@ -591,15 +871,27 @@ export default function App() {
             </header>
             {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
             <textarea style={s.editor} value={docContent} placeholder="Start writing…"
-              onChange={(e) => { setDocContent(e.target.value); dirtyRef.current = true; setDirty(true); }} />
+              onChange={(e) => {
+                setDocContent(e.target.value);
+                draftRef.current.content = e.target.value;
+                dirtyRef.current = true;
+                setDirty(true);
+              }} />
           </>
         ) : (
           <>
             <header style={s.header}>
-              <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
+              <span style={s.headLeft}>
+                {hamburger}
+                <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
+              </span>
               {channel && (
-                <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
-                  {live ? "● Live" : "Connecting…"}
+                <span style={s.headRight}>
+                  <input style={s.search} placeholder="Search this channel" value={msgSearch}
+                    onChange={(e) => setMsgSearch(e.target.value)} />
+                  <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
+                    {live ? "● Live" : "Connecting…"}
+                  </span>
                 </span>
               )}
             </header>
@@ -608,33 +900,68 @@ export default function App() {
               <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
             )}
 
-            <div style={s.messages}>
-              {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
-              {messages.map((m) => (
-                <div key={m.id} style={s.message}>
-                  <small style={s.sender}>
-                    {m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
-                  </small>
-                  {m.file ? (
-                    <button style={s.link} onClick={() => downloadFile(m)}>
-                      📎 {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
-                    </button>
-                  ) : (
-                    <div>{m.body}</div>
-                  )}
-                </div>
-              ))}
-              <div ref={bottomRef} />
+            <div style={s.messagesWrap}
+              onDragEnter={onDragEnter} onDragOver={(e) => channel && e.preventDefault()}
+              onDragLeave={onDragLeave} onDrop={onDrop}>
+              <div style={s.messages}>
+                {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
+                {channel && messages.length > 0 && shownMessages.length === 0 && (
+                  <p style={s.empty}>No messages match your search.</p>
+                )}
+                {shownMessages.map((m, i) => {
+                  const own = m.user_id === myId;
+                  const showDay = i === 0 || dayOf(shownMessages[i - 1].created_at) !== dayOf(m.created_at);
+                  return (
+                    <Fragment key={m.id}>
+                      {showDay && dayOf(m.created_at) && <div style={s.daySep}>{dayOf(m.created_at)}</div>}
+                      <div style={{ ...s.message, ...(own ? s.ownMessage : {}) }}>
+                        <small style={{ ...s.sender, ...(own ? { color: "#cfe7e1" } : {}) }}>
+                          {own ? "You" : m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
+                          {timeOf(m.created_at) && ` · ${timeOf(m.created_at)}`}
+                        </small>
+                        {m.file ? (
+                          isImage(m.file.filename) ? (
+                            <ImageThumb
+                              url={`${API}${P.files(workspace.id, m.channel_id)}/${m.id}`}
+                              token={token}
+                              filename={m.file.filename}
+                              onDownload={() => downloadFile(m)}
+                              muted={own ? "#cfe7e1" : t.muted}
+                            />
+                          ) : (
+                            <button style={{ ...s.link, color: own ? t.ownText : t.link }} onClick={() => downloadFile(m)}>
+                              📎 {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
+                            </button>
+                          )
+                        ) : (
+                          <div>{m.body}</div>
+                        )}
+                      </div>
+                    </Fragment>
+                  );
+                })}
+                <div ref={bottomRef} />
+              </div>
+              {dragging && <div style={s.dropOverlay}>Drop files to upload (5 MB each)</div>}
             </div>
+
+            {progress && (
+              <div style={s.progressWrap}>
+                <small>Uploading {progress.name} · {progress.pct}%</small>
+                <div style={s.progressTrack}>
+                  <div style={{ ...s.progressBar, width: `${progress.pct}%` }} />
+                </div>
+              </div>
+            )}
 
             {channel && (
               <form onSubmit={sendMessage} style={s.composer}>
                 <label style={{ ...s.link, alignSelf: "center" }}>
                   📎 Attach
-                  <input type="file" hidden onChange={uploadFile} />
+                  <input type="file" multiple hidden onChange={pickFiles} />
                 </label>
                 <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
-                  onChange={(e) => setDraft(e.target.value)} />
+                  onChange={(e) => setDraft(e.target.value)} onPaste={onPaste} />
                 <button style={s.button}>Send</button>
               </form>
             )}
@@ -648,30 +975,63 @@ export default function App() {
 // One knob for the whole UI size. 1 = the exact screenshot size, 0.7 = about 30% smaller.
 const Z = 0.7;
 
-const s = {
-  center: { zoom: Z, minHeight: `${100 / Z}vh`, display: "grid", placeItems: "center", background: "#14302d", color: "#14302d" },
-  card: { display: "grid", gap: 14, width: 420, padding: 34, background: "#ffffff", borderRadius: 18 },
-  app: { zoom: Z, display: "flex", height: `${100 / Z}vh`, color: "#14302d", background: "#ffffff" },
-  sidebar: { width: 398, flexShrink: 0, background: "#14302d", color: "#eaf3f0", padding: 14, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 },
-  sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 34, fontWeight: 700, lineHeight: 1.1, marginBottom: 4 },
-  label: { margin: "20px 0 0", fontSize: 18, fontWeight: 600, color: "#9bc2b8" },
-  item: { textAlign: "left", background: "transparent", color: "#eaf3f0", border: 0, padding: "11px 15px", borderRadius: 12, cursor: "pointer", fontSize: 23, lineHeight: 1.2 },
-  active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
-  row: { display: "flex", gap: 9, marginTop: 5 },
-  small: { flex: 1, minWidth: 0, padding: "17px 18px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 21 },
-  smallBtn: { padding: "0 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
-  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: "#ffffff" },
-  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "20px 32px", borderBottom: "1px solid #e3e9e7", fontSize: 22 },
-  empty: { margin: 0, color: "#6b8179", fontSize: 22 },
-  messages: { flex: 1, overflowY: "auto", padding: "28px 32px", display: "flex", flexDirection: "column", gap: 14 },
-  message: { maxWidth: 700, background: "#f1f5f3", padding: "12px 18px", borderRadius: 14, fontSize: 21, lineHeight: 1.45, wordBreak: "break-word" },
-  sender: { color: "#6b8179", fontWeight: 600, fontSize: 16 },
-  composer: { display: "flex", gap: 10, padding: "16px 32px", borderTop: "1px solid #e3e9e7" },
-  input: { flex: 1, padding: "17px 20px", borderRadius: 12, border: "1px solid #d3dcd9", background: "#ffffff", color: "#14302d", fontSize: 21 },
-  button: { padding: "0 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
-  link: { background: "transparent", border: 0, color: "#1b665c", cursor: "pointer", fontWeight: 600, fontSize: 18 },
-  error: { margin: 0, color: "#b42318", fontSize: 18 },
-  notice: { padding: "12px 32px", background: "#fdecea", color: "#8a1c12", fontSize: 18, cursor: "pointer" },
-  docTitle: { flex: 1, minWidth: 0, border: 0, boxShadow: "none", background: "transparent", color: "#14302d", fontSize: 22, fontWeight: 700 },
-  editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: "#14302d", background: "#ffffff" },
+const themes = {
+  light: {
+    bg: "#ffffff", text: "#14302d", side: "#14302d", sideText: "#eaf3f0", sideMuted: "#9bc2b8",
+    centerBg: "#14302d", card: "#ffffff", msg: "#f1f5f3", ownMsg: "#1b665c", ownText: "#ffffff",
+    border: "#e3e9e7", inputBorder: "#d3dcd9", inputBg: "#ffffff", muted: "#6b8179", link: "#1b665c",
+    noticeBg: "#fdecea", noticeText: "#8a1c12", error: "#b42318",
+  },
+  dark: {
+    bg: "#101c1a", text: "#e6efec", side: "#0a1311", sideText: "#e6efec", sideMuted: "#7fa59c",
+    centerBg: "#0a1311", card: "#15241f", msg: "#1a2b28", ownMsg: "#1b665c", ownText: "#ffffff",
+    border: "#253a36", inputBorder: "#2f4a45", inputBg: "#142320", muted: "#8fa8a1", link: "#6fd0bf",
+    noticeBg: "#3a1a17", noticeText: "#ffb4a8", error: "#ff8a7a",
+  },
 };
+
+function makeStyles(t, mobile) {
+  return {
+    center: { zoom: Z, minHeight: `${100 / Z}vh`, display: "grid", placeItems: "center", background: t.centerBg, color: t.text },
+    card: { display: "grid", gap: 14, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: 34, background: t.card, color: t.text, borderRadius: 18 },
+    app: { zoom: Z, position: "relative", overflow: "hidden", display: "flex", height: `${100 / Z}vh`, color: t.text, background: t.bg },
+    backdrop: { position: "absolute", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 19 },
+    sidebar: {
+      width: 398, maxWidth: "88%", flexShrink: 0, background: t.side, color: t.sideText, padding: 14,
+      overflowY: "auto", display: "flex", flexDirection: "column", gap: 8,
+      ...(mobile ? { position: "absolute", top: 0, bottom: 0, left: 0, zIndex: 20, boxShadow: "0 0 40px rgba(0,0,0,0.5)" } : {}),
+    },
+    sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 34, fontWeight: 700, lineHeight: 1.1, marginBottom: 4 },
+    me: { margin: 0, fontSize: 17, color: t.sideMuted, wordBreak: "break-word" },
+    label: { margin: "20px 0 0", fontSize: 18, fontWeight: 600, color: t.sideMuted },
+    item: { textAlign: "left", background: "transparent", color: t.sideText, border: 0, padding: "11px 15px", borderRadius: 12, cursor: "pointer", fontSize: 23, lineHeight: 1.2 },
+    active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
+    row: { display: "flex", gap: 9, marginTop: 5 },
+    small: { flex: 1, minWidth: 0, padding: "17px 18px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
+    smallBtn: { padding: "0 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
+    main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: t.bg },
+    header: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "20px 32px", borderBottom: `1px solid ${t.border}`, fontSize: 22 },
+    headLeft: { display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 },
+    headRight: { display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", justifyContent: "flex-end" },
+    search: { padding: "10px 14px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18, width: 240, maxWidth: "40vw" },
+    empty: { margin: 0, color: t.muted, fontSize: 22 },
+    messagesWrap: { flex: 1, position: "relative", display: "flex", flexDirection: "column", minHeight: 0 },
+    messages: { flex: 1, overflowY: "auto", padding: "28px 32px", display: "flex", flexDirection: "column", gap: 14 },
+    daySep: { alignSelf: "center", color: t.muted, fontSize: 16, fontWeight: 600, margin: "6px 0" },
+    message: { alignSelf: "flex-start", maxWidth: mobile ? "88%" : 700, background: t.msg, color: t.text, padding: "12px 18px", borderRadius: 14, fontSize: 21, lineHeight: 1.45, wordBreak: "break-word" },
+    ownMessage: { alignSelf: "flex-end", background: t.ownMsg, color: t.ownText },
+    sender: { display: "block", color: t.muted, fontWeight: 600, fontSize: 16 },
+    dropOverlay: { position: "absolute", inset: 12, display: "grid", placeItems: "center", background: "rgba(27,102,92,0.15)", border: "3px dashed #1b665c", borderRadius: 18, color: t.link, fontSize: 26, fontWeight: 700, pointerEvents: "none" },
+    progressWrap: { padding: "10px 32px 0", color: t.muted, fontSize: 16 },
+    progressTrack: { height: 8, borderRadius: 4, background: t.border, marginTop: 6, overflow: "hidden" },
+    progressBar: { height: "100%", background: "#1b665c", transition: "width 0.15s" },
+    composer: { display: "flex", gap: 10, padding: "16px 32px", borderTop: `1px solid ${t.border}` },
+    input: { flex: 1, padding: "17px 20px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
+    button: { padding: "0 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
+    link: { background: "transparent", border: 0, color: t.link, cursor: "pointer", fontWeight: 600, fontSize: 18 },
+    error: { margin: 0, color: t.error, fontSize: 18 },
+    notice: { padding: "12px 32px", background: t.noticeBg, color: t.noticeText, fontSize: 18, cursor: "pointer" },
+    docTitle: { flex: 1, minWidth: 0, border: 0, boxShadow: "none", background: "transparent", color: t.text, fontSize: 22, fontWeight: 700 },
+    editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: t.text, background: t.bg },
+  };
+}
