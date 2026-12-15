@@ -19,6 +19,10 @@ const P = {
   files: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/files`,
   invites: (w) => `/api/v1/workspaces/${w}/invites`,
   socket: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/ws`,
+  unread: (w) => `/api/v1/workspaces/${w}/channels/unread`,
+  read: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/read`,
+  members: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/members`,
+  message: (w, c, m) => `/api/v1/workspaces/${w}/channels/${c}/messages/${m}`,
 };
 // -----------------------------------------------------------------------------
 
@@ -120,6 +124,13 @@ export default function App() {
   const [filter, setFilter] = useState("");
   const [msgSearch, setMsgSearch] = useState("");
 
+  const [unread, setUnread] = useState({});
+  const [members, setMembers] = useState([]);
+  const [showMembers, setShowMembers] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editText, setEditText] = useState("");
+  const [typingIds, setTypingIds] = useState([]);
+
   const [progress, setProgress] = useState(null); // { name, pct }
   const [dragging, setDragging] = useState(false);
   const dragCount = useRef(0);
@@ -146,6 +157,9 @@ export default function App() {
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
+  const membersRef = useRef([]);
+  const typingTimers = useRef({});
+  const lastTypingSent = useRef(0);
 
   const t = themes[theme];
   const s = makeStyles(t, isMobile);
@@ -169,6 +183,9 @@ export default function App() {
     setChannel(null);
     setMessages([]);
     setDoc(null);
+    setUnread({});
+    setMembers([]);
+    membersRef.current = [];
   }
 
   async function api(path, options = {}) {
@@ -258,6 +275,8 @@ export default function App() {
     setInviteToken("");
     setDoc(null);
     setFilter("");
+    setUnread({});
+    setShowMembers(false);
     loadDocs(w.id);
     try {
       setChannels(list(await api(P.channels(w.id))));
@@ -437,10 +456,101 @@ export default function App() {
     setChannel(c);
     setMessages([]);
     closeIfMobile();
+    setTypingIds([]);
+    setEditingId(null);
+    loadMembers(workspace.id, c.id);
+    markRead(workspace.id, c.id);
     try {
       const data = list(await api(P.messages(workspace.id, c.id)));
       // Show oldest first, whichever order the server returns
       setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  // ---- Unread, members, typing, edit/delete ---------------------------------
+  async function loadUnread(wid) {
+    try {
+      const rows = list(await api(P.unread(wid)));
+      setUnread(Object.fromEntries(rows.map((r) => [r.channel_id, r.unread])));
+    } catch {
+      /* badges are optional */
+    }
+  }
+
+  async function markRead(wid, cid) {
+    try {
+      await api(P.read(wid, cid), { method: "POST" });
+    } catch {
+      /* ignore */
+    }
+    setUnread((u) => ({ ...u, [cid]: 0 }));
+  }
+
+  async function loadMembers(wid, cid) {
+    try {
+      const rows = list(await api(P.members(wid, cid)));
+      membersRef.current = rows;
+      setMembers(rows);
+    } catch {
+      membersRef.current = [];
+      setMembers([]);
+    }
+  }
+
+  // Reads from a ref so socket handlers always see the latest members
+  const nameOf = (uid) => membersRef.current.find((x) => x.id === uid)?.display_name;
+
+  function showTyping(uid, on) {
+    clearTimeout(typingTimers.current[uid]);
+    setTypingIds((prev) => {
+      const rest = prev.filter((x) => x !== uid);
+      return on ? [...rest, uid] : rest;
+    });
+    if (on) {
+      typingTimers.current[uid] = setTimeout(
+        () => setTypingIds((prev) => prev.filter((x) => x !== uid)),
+        4000
+      );
+    }
+  }
+
+  function onDraftChange(e) {
+    setDraft(e.target.value);
+    const ws = socketRef.current;
+    const now = Date.now();
+    if (ws && ws.readyState === WebSocket.OPEN && e.target.value && now - lastTypingSent.current > 2000) {
+      lastTypingSent.current = now;
+      ws.send(JSON.stringify({ typing: true }));
+    }
+  }
+
+  function startEdit(m) {
+    setEditingId(m.id);
+    setEditText(m.body);
+  }
+
+  async function saveEdit(m) {
+    const body = editText.trim();
+    if (!body || body === m.body) return setEditingId(null);
+    try {
+      const updated = await api(P.message(workspace.id, channel.id, m.id), {
+        method: "PATCH",
+        body: JSON.stringify({ body }),
+      });
+      setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, ...updated } : x)));
+      setEditingId(null);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function removeMessage(m) {
+    if (!window.confirm("Delete this message?")) return;
+    try {
+      await api(P.message(workspace.id, channel.id, m.id), { method: "DELETE" });
+      setMessages((prev) => prev.filter((x) => x.id !== m.id));
     } catch (err) {
       setNotice(err.message);
     }
@@ -461,16 +571,32 @@ export default function App() {
       ws.onopen = () => setLive(true);
       ws.onmessage = (e) => {
         const data = JSON.parse(e.data);
+        if (data.event === "user.typing") {
+          if (data.user_id !== myIdHere) showTyping(data.user_id, data.typing);
+          return;
+        }
+        if (data.event === "message.edited") {
+          const m = data.message;
+          if (m) setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, ...m } : x)));
+          return;
+        }
+        if (data.event === "message.deleted") {
+          const id = data.message_id || data.message?.id || data.id;
+          if (id) setMessages((prev) => prev.filter((x) => x.id !== id));
+          return;
+        }
         if (data.event !== "message.created") return;
         const m = data.message;
         addMessage(m);
+        showTyping(m.user_id, false);
+        if (m.user_id !== myIdHere && !document.hidden) markRead(workspace.id, channel.id);
         // Tab in the background: count unread and show a notification
         if (document.hidden && m.user_id !== myIdHere) {
           unreadRef.current += 1;
           document.title = `(${unreadRef.current}) Nexus`;
           if ("Notification" in window && Notification.permission === "granted") {
             new Notification(`#${channel.name}`, {
-              body: `${m.user_name || "Someone"}: ${m.file ? "sent a file" : m.body}`,
+              body: `${nameOf(m.user_id) || m.user_name || "Someone"}: ${m.file ? "sent a file" : m.body}`,
             });
           }
         }
@@ -703,6 +829,24 @@ export default function App() {
     };
   }, []);
 
+  // Unread badges for the other channels, refreshed every 15 seconds
+  useEffect(() => {
+    if (!token || !workspace) return;
+    loadUnread(workspace.id);
+    const id = setInterval(() => loadUnread(workspace.id), 15000);
+    return () => clearInterval(id);
+  }, [token, workspace?.id]);
+
+  // Coming back to the tab marks the open channel as read
+  useEffect(() => {
+    if (!workspace || !channel) return;
+    const onVisible = () => {
+      if (!document.hidden) markRead(workspace.id, channel.id);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [workspace?.id, channel?.id]);
+
   // ---- Screens -------------------------------------------------------------
   if (!token) {
     return (
@@ -718,18 +862,20 @@ export default function App() {
           <input style={s.input} type="password" placeholder="Password" value={password}
             onChange={(e) => setPassword(e.target.value)} required />
           {authError && <p style={s.error}>{authError}</p>}
-          <button style={s.button}>{view === "login" ? "Log in" : "Create account"}</button>
+          <button style={s.authBtn}>{view === "login" ? "Log in" : "Create account"}</button>
           <button type="button" style={s.link}
             onClick={() => { setView(view === "login" ? "register" : "login"); setAuthError(""); }}>
             {view === "login" ? "Create an account" : "I already have an account"}
           </button>
-          <GoogleButton
-            api={API}
-            onSuccess={(tk) => {
-              localStorage.setItem("token", tk);
-              setToken(tk);
-            }}
-          />
+          <div style={s.googleWrap}>
+            <GoogleButton
+              api={API}
+              onSuccess={(tk) => {
+                localStorage.setItem("token", tk);
+                setToken(tk);
+              }}
+            />
+          </div>
           <button type="button" style={s.link} onClick={toggleTheme}>
             {theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}
           </button>
@@ -748,7 +894,7 @@ export default function App() {
         (m) =>
           (m.body || "").toLowerCase().includes(mq) ||
           (m.file?.filename || "").toLowerCase().includes(mq) ||
-          (m.user_name || "").toLowerCase().includes(mq)
+          (m.user_name || nameOf(m.user_id) || "").toLowerCase().includes(mq)
       )
     : messages;
 
@@ -793,7 +939,10 @@ export default function App() {
               <p style={s.label}>Channels</p>
               {shownChannels.map((c) => (
                 <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
-                  onClick={() => openChannel(c)}># {c.name}</button>
+                  onClick={() => openChannel(c)}>
+                  # {c.name}
+                  {unread[c.id] > 0 && channel?.id !== c.id && <span style={s.badge}>{unread[c.id]}</span>}
+                </button>
               ))}
               <form onSubmit={createChannel} style={s.row}>
                 <input style={s.small} placeholder="new-channel" value={newChannel}
@@ -887,6 +1036,9 @@ export default function App() {
               </span>
               {channel && (
                 <span style={s.headRight}>
+                  <button type="button" style={s.link} onClick={() => setShowMembers((v) => !v)}>
+                    👥 {members.length}
+                  </button>
                   <input style={s.search} placeholder="Search this channel" value={msgSearch}
                     onChange={(e) => setMsgSearch(e.target.value)} />
                   <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
@@ -895,6 +1047,16 @@ export default function App() {
                 </span>
               )}
             </header>
+
+            {channel && showMembers && (
+              <div style={s.membersBar}>
+                {members.map((mb) => (
+                  <span key={mb.id} style={s.memberChip}>
+                    {mb.display_name}{mb.role === "admin" ? " · admin" : ""}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {notice && (
               <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
@@ -916,7 +1078,7 @@ export default function App() {
                       {showDay && dayOf(m.created_at) && <div style={s.daySep}>{dayOf(m.created_at)}</div>}
                       <div style={{ ...s.message, ...(own ? s.ownMessage : {}) }}>
                         <small style={{ ...s.sender, ...(own ? { color: "#cfe7e1" } : {}) }}>
-                          {own ? "You" : m.user_name || m.user_email || String(m.user_id || "").slice(0, 6)}
+                          {own ? "You" : m.user_name || nameOf(m.user_id) || m.user_email || String(m.user_id || "").slice(0, 6)}
                           {timeOf(m.created_at) && ` · ${timeOf(m.created_at)}`}
                         </small>
                         {m.file ? (
@@ -933,8 +1095,25 @@ export default function App() {
                               📎 {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
                             </button>
                           )
+                        ) : editingId === m.id ? (
+                          <form onSubmit={(e) => { e.preventDefault(); saveEdit(m); }} style={s.row}>
+                            <input style={s.small} value={editText} autoFocus
+                              onChange={(e) => setEditText(e.target.value)} />
+                            <button style={s.smallBtn}>Save</button>
+                            <button type="button" style={{ ...s.link, color: own ? t.ownText : t.link }}
+                              onClick={() => setEditingId(null)}>Cancel</button>
+                          </form>
                         ) : (
-                          <div>{m.body}</div>
+                          <div>
+                            {m.body}
+                            {m.edited_at && <small style={s.edited}> (edited)</small>}
+                          </div>
+                        )}
+                        {own && editingId !== m.id && (
+                          <div style={s.actions}>
+                            {!m.file && <button style={s.act} onClick={() => startEdit(m)}>Edit</button>}
+                            <button style={s.act} onClick={() => removeMessage(m)}>Delete</button>
+                          </div>
                         )}
                       </div>
                     </Fragment>
@@ -944,6 +1123,13 @@ export default function App() {
               </div>
               {dragging && <div style={s.dropOverlay}>Drop files to upload (5 MB each)</div>}
             </div>
+
+            {channel && typingIds.length > 0 && (
+              <div style={s.typing}>
+                {typingIds.map((id) => nameOf(id) || "Someone").join(", ")}{" "}
+                {typingIds.length > 1 ? "are" : "is"} typing…
+              </div>
+            )}
 
             {progress && (
               <div style={s.progressWrap}>
@@ -961,7 +1147,7 @@ export default function App() {
                   <input type="file" multiple hidden onChange={pickFiles} />
                 </label>
                 <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
-                  onChange={(e) => setDraft(e.target.value)} onPaste={onPaste} />
+                  onChange={onDraftChange} onPaste={onPaste} />
                 <button style={s.button}>Send</button>
               </form>
             )}
@@ -994,6 +1180,8 @@ function makeStyles(t, mobile) {
   return {
     center: { zoom: Z, minHeight: `${100 / Z}vh`, display: "grid", placeItems: "center", background: t.centerBg, color: t.text },
     card: { display: "grid", gap: 14, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: 34, background: t.card, color: t.text, borderRadius: 18 },
+    authBtn: { padding: "17px 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
+    googleWrap: { display: "grid", justifyItems: "center", minHeight: 44 },
     app: { zoom: Z, position: "relative", overflow: "hidden", display: "flex", height: `${100 / Z}vh`, color: t.text, background: t.bg },
     backdrop: { position: "absolute", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 19 },
     sidebar: {
@@ -1033,5 +1221,12 @@ function makeStyles(t, mobile) {
     notice: { padding: "12px 32px", background: t.noticeBg, color: t.noticeText, fontSize: 18, cursor: "pointer" },
     docTitle: { flex: 1, minWidth: 0, border: 0, boxShadow: "none", background: "transparent", color: t.text, fontSize: 22, fontWeight: 700 },
     editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: t.text, background: t.bg },
+    badge: { marginLeft: 10, background: "#e8a33d", color: "#1b1608", borderRadius: 999, padding: "2px 10px", fontSize: 17, fontWeight: 700 },
+    membersBar: { display: "flex", flexWrap: "wrap", gap: 10, padding: "12px 32px", borderBottom: `1px solid ${t.border}`, background: t.msg },
+    memberChip: { fontSize: 18, color: t.text, background: t.bg, border: `1px solid ${t.border}`, padding: "6px 14px", borderRadius: 999 },
+    actions: { display: "flex", gap: 14, marginTop: 4 },
+    act: { background: "transparent", border: 0, color: "inherit", opacity: 0.75, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
+    edited: { opacity: 0.7, fontSize: 15 },
+    typing: { padding: "6px 32px", color: t.muted, fontSize: 16 },
   };
 }
