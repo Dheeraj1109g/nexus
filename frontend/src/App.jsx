@@ -23,10 +23,21 @@ const P = {
   read: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/read`,
   members: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/members`,
   message: (w, c, m) => `/api/v1/workspaces/${w}/channels/${c}/messages/${m}`,
+  projects: (w) => `/api/v1/workspaces/${w}/projects`,
+  tasks: (w, p) => `/api/v1/workspaces/${w}/projects/${p}/tasks`,
+  task: (w, p, t) => `/api/v1/workspaces/${w}/projects/${p}/tasks/${t}`,
+  comments: (w, p, t) => `/api/v1/workspaces/${w}/projects/${p}/tasks/${t}/comments`,
 };
 // -----------------------------------------------------------------------------
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
+
+const COLUMNS = [
+  { key: "todo", label: "To do" },
+  { key: "in_progress", label: "In progress" },
+  { key: "done", label: "Done" },
+];
+const PRIORITY_COLOR = { low: "#1b8a5a", medium: "#b7791f", high: "#b42318" };
 
 const list = (d) => (Array.isArray(d) ? d : d?.items || []);
 const isImage = (name = "") => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
@@ -131,6 +142,16 @@ export default function App() {
   const [editText, setEditText] = useState("");
   const [typingIds, setTypingIds] = useState([]);
 
+  const [projects, setProjects] = useState([]);
+  const [project, setProject] = useState(null);
+  const [tasks, setTasks] = useState([]);
+  const [newProject, setNewProject] = useState("");
+  const [newTask, setNewTask] = useState("");
+  const [newPriority, setNewPriority] = useState("medium");
+  const [openTaskId, setOpenTaskId] = useState(null);
+  const [comments, setComments] = useState([]);
+  const [commentDraft, setCommentDraft] = useState("");
+
   const [progress, setProgress] = useState(null); // { name, pct }
   const [dragging, setDragging] = useState(false);
   const dragCount = useRef(0);
@@ -186,6 +207,9 @@ export default function App() {
     setUnread({});
     setMembers([]);
     membersRef.current = [];
+    setProjects([]);
+    setProject(null);
+    setTasks([]);
   }
 
   async function api(path, options = {}) {
@@ -274,10 +298,14 @@ export default function App() {
     setMessages([]);
     setInviteToken("");
     setDoc(null);
+    setProject(null);
+    setProjects([]);
+    setTasks([]);
     setFilter("");
     setUnread({});
     setShowMembers(false);
     loadDocs(w.id);
+    loadProjects(w.id);
     try {
       setChannels(list(await api(P.channels(w.id))));
     } catch (err) {
@@ -317,6 +345,113 @@ export default function App() {
     }
   }
 
+  // ---- Projects and tasks --------------------------------------------------
+  async function loadProjects(wid) {
+    try {
+      setProjects(list(await api(P.projects(wid))));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function loadTasks(wid, pid) {
+    try {
+      const rows = list(await api(P.tasks(wid, pid)));
+      setTasks([...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function openProject(p) {
+    setDoc(null);
+    setChannel(null);
+    setMessages([]);
+    setProject(p);
+    setTasks([]);
+    setOpenTaskId(null);
+    setComments([]);
+    closeIfMobile();
+    loadTasks(workspace.id, p.id);
+  }
+
+  async function createProject(e) {
+    e.preventDefault();
+    const name = newProject.trim();
+    if (!name) return;
+    try {
+      const created = await api(P.projects(workspace.id), {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      setNewProject("");
+      await loadProjects(workspace.id);
+      openProject(created);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function createTask(e) {
+    e.preventDefault();
+    const title = newTask.trim();
+    if (!title) return;
+    try {
+      const created = await api(P.tasks(workspace.id, project.id), {
+        method: "POST",
+        body: JSON.stringify({ title, priority: newPriority }),
+      });
+      setTasks((prev) => [...prev, created]);
+      setNewTask("");
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function moveTask(task, status) {
+    try {
+      const updated = await api(P.task(workspace.id, project.id, task.id), {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setTasks((prev) => prev.map((x) => (x.id === task.id ? { ...x, ...updated } : x)));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function toggleComments(task) {
+    if (openTaskId === task.id) {
+      setOpenTaskId(null);
+      return;
+    }
+    setOpenTaskId(task.id);
+    setComments([]);
+    setCommentDraft("");
+    try {
+      const rows = list(await api(P.comments(workspace.id, project.id, task.id)));
+      setComments([...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function addComment(e, task) {
+    e.preventDefault();
+    const body = commentDraft.trim();
+    if (!body) return;
+    try {
+      const created = await api(P.comments(workspace.id, project.id, task.id), {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      });
+      setComments((prev) => [...prev, created]);
+      setCommentDraft("");
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
   // ---- Docs ----------------------------------------------------------------
   async function loadDocs(workspaceId) {
     try {
@@ -339,6 +474,7 @@ export default function App() {
   async function openDoc(d) {
     setChannel(null);
     setMessages([]);
+    setProject(null);
     try {
       const full = await api(P.doc(workspace.id, d.id));
       setDoc(full);
@@ -362,6 +498,7 @@ export default function App() {
       loadDocs(workspace.id);
       setChannel(null);
       setMessages([]);
+      setProject(null);
       setDoc(created);
       applyDoc(created);
       closeIfMobile();
@@ -447,6 +584,7 @@ export default function App() {
 
   async function openChannel(c) {
     setDoc(null);
+    setProject(null);
     setMsgSearch("");
     try {
       await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
@@ -887,6 +1025,7 @@ export default function App() {
   const q = filter.trim().toLowerCase();
   const shownChannels = q ? channels.filter((c) => c.name.toLowerCase().includes(q)) : channels;
   const shownDocs = q ? docs.filter((d) => d.title.toLowerCase().includes(q)) : docs;
+  const shownProjects = q ? projects.filter((p) => p.name.toLowerCase().includes(q)) : projects;
 
   const mq = msgSearch.trim().toLowerCase();
   const shownMessages = mq
@@ -949,6 +1088,17 @@ export default function App() {
                   onChange={(e) =>
                     setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
                   } />
+                <button style={s.smallBtn}>Add</button>
+              </form>
+
+              <p style={s.label}>Projects</p>
+              {shownProjects.map((p) => (
+                <button key={p.id} style={{ ...s.item, ...(project?.id === p.id ? s.active : {}) }}
+                  onClick={() => openProject(p)}>▦ {p.name}</button>
+              ))}
+              <form onSubmit={createProject} style={s.row}>
+                <input style={s.small} placeholder="New project" value={newProject}
+                  onChange={(e) => setNewProject(e.target.value)} />
                 <button style={s.smallBtn}>Add</button>
               </form>
 
@@ -1027,6 +1177,84 @@ export default function App() {
                 setDirty(true);
               }} />
           </>
+        ) : project ? (
+          <>
+            <header style={s.header}>
+              <span style={s.headLeft}>
+                {hamburger}
+                <strong>▦ {project.name}</strong>
+              </span>
+              <span style={s.headRight}>
+                <span style={{ color: t.muted, fontSize: 16 }}>{tasks.length} tasks</span>
+              </span>
+            </header>
+
+            {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
+
+            <form onSubmit={createTask} style={{ ...s.composer, borderTop: 0, borderBottom: `1px solid ${t.border}` }}>
+              <input style={s.input} placeholder="New task title" value={newTask}
+                onChange={(e) => setNewTask(e.target.value)} />
+              <select style={s.select} value={newPriority} onChange={(e) => setNewPriority(e.target.value)}>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+              <button style={s.button}>Add task</button>
+            </form>
+
+            <div style={s.board}>
+              {COLUMNS.map((col) => {
+                const colTasks = tasks.filter((x) => x.status === col.key);
+                return (
+                  <div key={col.key} style={s.column}>
+                    <div style={s.colHead}>{col.label} · {colTasks.length}</div>
+                    {colTasks.length === 0 && <div style={s.colEmpty}>Nothing here</div>}
+                    {colTasks.map((task) => (
+                      <div key={task.id} style={s.card}>
+                        <div style={{ fontWeight: 600 }}>{task.title}</div>
+                        <div style={s.cardMeta}>
+                          <span style={{ ...s.chip, background: PRIORITY_COLOR[task.priority] || t.muted }}>
+                            {task.priority}
+                          </span>
+                          {task.due_at && <span>Due {dayOf(task.due_at)}</span>}
+                        </div>
+                        <div style={s.cardActions}>
+                          {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
+                            <button key={c.key} style={{ ...s.link, fontSize: 16 }}
+                              onClick={() => moveTask(task, c.key)}>→ {c.label}</button>
+                          ))}
+                          <button style={{ ...s.link, fontSize: 16 }} onClick={() => toggleComments(task)}>
+                            💬 Comments
+                          </button>
+                        </div>
+                        {openTaskId === task.id && (
+                          <div style={s.commentBox}>
+                            {comments.length === 0 && <div style={s.colEmpty}>No comments yet</div>}
+                            {comments.map((c) => (
+                              <div key={c.id} style={s.comment}>
+                                <small style={{ color: t.muted, fontWeight: 600 }}>
+                                  {c.author_id === myId
+                                    ? "You"
+                                    : nameOf(c.author_id) || String(c.author_id || "").slice(0, 6)}
+                                  {timeOf(c.created_at) && ` · ${timeOf(c.created_at)}`}
+                                </small>
+                                <div>{c.body}</div>
+                              </div>
+                            ))}
+                            <form onSubmit={(e) => addComment(e, task)} style={s.row}>
+                              <input style={s.small} placeholder="Write a comment" value={commentDraft}
+                                onChange={(e) => setCommentDraft(e.target.value)} />
+                              <button style={s.smallBtn}>Post</button>
+                            </form>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         ) : (
           <>
             <header style={s.header}>
@@ -1066,7 +1294,7 @@ export default function App() {
               onDragEnter={onDragEnter} onDragOver={(e) => channel && e.preventDefault()}
               onDragLeave={onDragLeave} onDrop={onDrop}>
               <div style={s.messages}>
-                {!channel && <p style={s.empty}>Pick a workspace, then a channel.</p>}
+                {!channel && <p style={s.empty}>Pick a workspace, then a channel or project.</p>}
                 {channel && messages.length > 0 && shownMessages.length === 0 && (
                   <p style={s.empty}>No messages match your search.</p>
                 )}
@@ -1228,5 +1456,16 @@ function makeStyles(t, mobile) {
     act: { background: "transparent", border: 0, color: "inherit", opacity: 0.75, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
     edited: { opacity: 0.7, fontSize: 15 },
     typing: { padding: "6px 32px", color: t.muted, fontSize: 16 },
+    select: { padding: "0 14px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
+    board: { flex: 1, minHeight: 0, overflow: "auto", padding: "24px 32px", display: "flex", flexDirection: mobile ? "column" : "row", gap: 16, alignItems: mobile ? "stretch" : "flex-start" },
+    column: { flex: 1, minWidth: mobile ? 0 : 280, background: t.msg, borderRadius: 14, padding: 14, display: "grid", gap: 10, alignContent: "start" },
+    colHead: { fontSize: 19, fontWeight: 700, color: t.muted },
+    colEmpty: { fontSize: 17, color: t.muted },
+    card: { background: t.bg, border: `1px solid ${t.border}`, borderRadius: 12, padding: "12px 14px", fontSize: 20, display: "grid", gap: 8, wordBreak: "break-word" },
+    cardMeta: { display: "flex", alignItems: "center", gap: 12, fontSize: 16, color: t.muted },
+    chip: { color: "#ffffff", fontSize: 14, fontWeight: 700, padding: "2px 10px", borderRadius: 999, textTransform: "capitalize" },
+    cardActions: { display: "flex", flexWrap: "wrap", gap: 14 },
+    commentBox: { display: "grid", gap: 8, borderTop: `1px solid ${t.border}`, paddingTop: 10 },
+    comment: { display: "grid", gap: 2, fontSize: 18 },
   };
 }
