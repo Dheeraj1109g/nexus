@@ -1407,7 +1407,7 @@ const themes = {
 function makeStyles(t, mobile) {
   return {
     center: { minHeight: "100vh", display: "grid", placeItems: "center", background: t.centerBg, color: t.text },
-    card: { zoom: Z, display: "grid", gap: 14, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: 34, background: t.card, color: t.text, borderRadius: 18 },
+    card: { zoom: Z, display: "grid", gap: 18, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: "48px 44px", background: t.card, color: t.text, borderRadius: 18 },
     authBtn: { padding: "17px 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
     googleWrap: { display: "grid", justifyItems: "center", minHeight: 44 },
     app: { zoom: Z, position: "relative", overflow: "hidden", display: "flex", height: `${100 / Z}vh`, color: t.text, background: t.bg },
