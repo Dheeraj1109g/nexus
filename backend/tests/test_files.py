@@ -81,7 +81,7 @@ async def test_download_by_non_channel_member_is_403(env):
 async def test_download_by_workspace_outsider_is_blocked(env):
     sent = await upload(env)
     r = await env.c.get(f"{env.url}/files/{sent.json()['id']}", headers=env.outsider)
-    assert r.status_code in (403, 404)  # run once and tighten to the real code
+    assert r.status_code == 404  # run once and tighten to the real code
 
 
 async def test_download_bytes_are_identical(env):
