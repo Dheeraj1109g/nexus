@@ -1,9 +1,16 @@
+import logging
+import uuid
+
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_session_factory
 from app.modules.ai import embeddings
 from app.modules.ai.chunker import chunk_text
 from app.modules.ai.models import DocChunk
+from app.modules.docs.models import Document
+
+logger = logging.getLogger(__name__)
 
 
 async def index_document(session: AsyncSession, document) -> int:
@@ -25,3 +32,14 @@ async def index_document(session: AsyncSession, document) -> int:
     )
     await session.commit()
     return len(chunks)
+
+
+async def reindex_in_background(document_id: uuid.UUID) -> None:
+    try:
+        async with get_session_factory()() as session:
+            document = await session.get(Document, document_id)
+            if document is None:
+                return
+            await index_document(session, document)
+    except Exception:
+        logger.exception("Re-index failed for %s", document_id)
