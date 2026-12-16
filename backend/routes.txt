@@ -1,0 +1,46 @@
+﻿files_router.py: prefix="/workspaces/{workspace_id}/channels/{channel_id}/files",
+files_router.py: @router.post("", response_model=MessageResponse, status_code=201)
+files_router.py: "event": "message.created",
+files_router.py: @router.get("/{message_id}")
+messages_router.py: prefix="/workspaces/{workspace_id}/channels/{channel_id}/messages",
+messages_router.py: @router.post("", response_model=MessageResponse, status_code=201)
+messages_router.py: "event": "message.created",
+messages_router.py: @router.get("", response_model=list[MessageWithReactions])
+messages_router.py: @router.patch("/{message_id}", response_model=MessageResponse)
+messages_router.py: "event": "message.edited",
+messages_router.py: @router.delete("/{message_id}", status_code=204)
+messages_router.py: "event": "message.deleted",
+pins_router.py: prefix="/workspaces/{workspace_id}/channels/{channel_id}/pins",
+pins_router.py: @router.get("", response_model=list[MessageResponse])
+pins_router.py: @router.post("/{message_id}", status_code=204)
+pins_router.py: "event": "message.pinned",
+pins_router.py: @router.delete("/{message_id}", status_code=204)
+pins_router.py: "event": "message.unpinned",
+reactions_router.py: prefix="/workspaces/{workspace_id}/channels/{channel_id}/messages/{message_id}/reactions",
+reactions_router.py: @router.post("", response_model=list[ReactionSummary], status_code=201)
+reactions_router.py: "event": "reaction.added",
+reactions_router.py: @router.get("", response_model=list[ReactionSummary])
+reactions_router.py: @router.delete("/{emoji}", status_code=204)
+reactions_router.py: "event": "reaction.removed",
+realtime.py: if data.get("event") == "access.revoked":
+realtime.py: channel_id, {"event": "access.revoked", "user_id": str(user_id)}
+router.py: prefix="/workspaces/{workspace_id}/channels",
+router.py: @router.post("", response_model=ChannelResponse, status_code=201)
+router.py: @router.get("", response_model=list[ChannelResponse])
+router.py: @router.get("/unread", response_model=list[UnreadResponse])
+router.py: @router.get("/{channel_id}", response_model=ChannelResponse)
+router.py: @router.post("/{channel_id}/join", response_model=ChannelResponse)
+router.py: @router.post("/{channel_id}/read", response_model=ReadResponse)
+router.py: "event": "channel.read",
+router.py: @router.get("/{channel_id}/members", response_model=list[MemberResponse])
+router.py: @router.post("/{channel_id}/members", response_model=list[MemberResponse], status_code=201)
+router.py: @router.delete("/{channel_id}/members/me", status_code=204)
+router.py: @router.patch("/{channel_id}/members/{user_id}", response_model=list[MemberResponse])
+router.py: @router.delete("/{channel_id}/members/{user_id}", status_code=204)
+router.py: @router.patch("/{channel_id}", response_model=ChannelResponse)
+router.py: "event": "channel.updated",
+search_router.py: prefix="/workspaces/{workspace_id}/search",
+search_router.py: @router.get("", response_model=list[MessageResponse])
+ws_router.py: @router.websocket("/workspaces/{workspace_id}/channels/{channel_id}/ws")
+ws_router.py: "event": "user.typing",
+ws_router.py: "event": "message.created",

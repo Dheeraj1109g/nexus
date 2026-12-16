@@ -1,0 +1,19 @@
+﻿comments_router.py: prefix="/workspaces/{workspace_id}/projects/{project_id}/tasks/{task_id}/comments",
+comments_router.py: @router.post("", response_model=CommentResponse, status_code=201)
+comments_router.py: @router.get("", response_model=list[CommentResponse])
+models.py: class Status(StrEnum):
+models.py: class Priority(StrEnum):
+router.py: prefix="/workspaces/{workspace_id}/projects",
+router.py: @router.post("", response_model=ProjectResponse, status_code=201)
+router.py: @router.get("", response_model=list[ProjectResponse])
+schemas.py: class ProjectCreate(BaseModel):
+schemas.py: class ProjectResponse(BaseModel):
+schemas.py: class TaskCreate(BaseModel):
+schemas.py: class TaskUpdate(BaseModel):
+schemas.py: class TaskResponse(BaseModel):
+schemas.py: class CommentCreate(BaseModel):
+schemas.py: class CommentResponse(BaseModel):
+tasks_router.py: prefix="/workspaces/{workspace_id}/projects/{project_id}/tasks",
+tasks_router.py: @router.post("", response_model=TaskResponse, status_code=201)
+tasks_router.py: @router.get("", response_model=list[TaskResponse])
+tasks_router.py: @router.patch("/{task_id}", response_model=TaskResponse)
