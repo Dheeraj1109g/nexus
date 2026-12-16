@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:16379/0"
     login_limit: int = 5
     login_window_seconds: int = 60
+    voyage_api_key: SecretStr = SecretStr("")
+    voyage_model: str = "voyage-4-lite"
+    voyage_base_url: str = "https://api.voyageai.com/v1"
 
 @lru_cache  # build once, then reuse
 def get_settings() -> Settings:
