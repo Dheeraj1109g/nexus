@@ -33,6 +33,7 @@ export default function GoogleButton({ api, onSuccess }) {
             try {
               const r = await fetch(`${latestHandler.api}/api/v1/auth/google`, {
                 method: "POST",
+                credentials: "include",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ credential: res.credential }),
               });

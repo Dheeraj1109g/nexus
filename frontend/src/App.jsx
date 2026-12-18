@@ -1,53 +1,21 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import GoogleButton from "./GoogleButton";
-
-// ---- Change these if your /docs paths differ -------------------------------
-const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
-
-const WS_API = API.replace(/^http/, "ws"); // http -> ws, https -> wss
-const P = {
-  login: "/api/v1/auth/login",
-  register: "/api/v1/auth/register",
-  me: "/api/v1/auth/me",
-  workspaces: "/api/v1/workspaces",
-  join: "/api/v1/workspaces/join",
-  docs: (w) => `/api/v1/workspaces/${w}/docs`,
-  doc: (w, d) => `/api/v1/workspaces/${w}/docs/${d}`,
-  docSocket: (w, d) => `/api/v1/workspaces/${w}/docs/${d}/ws`,
-  channels: (w) => `/api/v1/workspaces/${w}/channels`,
-  messages: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/messages`,
-  files: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/files`,
-  invites: (w) => `/api/v1/workspaces/${w}/invites`,
-  socket: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/ws`,
-  unread: (w) => `/api/v1/workspaces/${w}/channels/unread`,
-  read: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/read`,
-  members: (w, c) => `/api/v1/workspaces/${w}/channels/${c}/members`,
-  message: (w, c, m) => `/api/v1/workspaces/${w}/channels/${c}/messages/${m}`,
-  projects: (w) => `/api/v1/workspaces/${w}/projects`,
-  tasks: (w, p) => `/api/v1/workspaces/${w}/projects/${p}/tasks`,
-  task: (w, p, t) => `/api/v1/workspaces/${w}/projects/${p}/tasks/${t}`,
-  comments: (w, p, t) => `/api/v1/workspaces/${w}/projects/${p}/tasks/${t}/comments`,
-};
-// -----------------------------------------------------------------------------
+import { API, P, SESSION_EXPIRED, WS_API, errorText, refreshAccessToken } from "./api";
+import {
+  ChannelMembersBar,
+  ChannelSettingsBar,
+  PinnedMessagesBar,
+  WorkspaceSearchBar,
+} from "./components/ChannelBars";
+import ProjectBoard from "./components/ProjectBoard";
+import WorkspaceMembersPanel from "./components/WorkspaceMembersPanel";
+import AskAiPanel from "./components/AskAiPanel";
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
-
-const COLUMNS = [
-  { key: "todo", label: "To do" },
-  { key: "in_progress", label: "In progress" },
-  { key: "done", label: "Done" },
-];
-const PRIORITY_COLOR = { low: "#1b8a5a", medium: "#b7791f", high: "#b42318" };
+const QUICK_EMOJIS = ["👍", "❤️", "😂", "🎉", "👀", "🚀"];
 
 const list = (d) => (Array.isArray(d) ? d : d?.items || []);
 const isImage = (name = "") => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
-
-function errorText(data, fallback) {
-  const d = data?.detail;
-  if (typeof d === "string") return d;
-  if (Array.isArray(d)) return d.map((e) => e.msg).join(", ");
-  return fallback;
-}
 
 function userIdFromToken(token) {
   try {
@@ -127,6 +95,7 @@ export default function App() {
 
   const [newWorkspace, setNewWorkspace] = useState("");
   const [newChannel, setNewChannel] = useState("");
+  const [newChannelPrivate, setNewChannelPrivate] = useState(false);
   const [draft, setDraft] = useState("");
   const [joinToken, setJoinToken] = useState("");
   const [inviteToken, setInviteToken] = useState("");
@@ -135,9 +104,21 @@ export default function App() {
   const [filter, setFilter] = useState("");
   const [msgSearch, setMsgSearch] = useState("");
 
+  const [workspaceMembers, setWorkspaceMembers] = useState([]);
+  const [showWorkspaceMembers, setShowWorkspaceMembers] = useState(false);
   const [unread, setUnread] = useState({});
   const [members, setMembers] = useState([]);
   const [showMembers, setShowMembers] = useState(false);
+  const [showChannelSettings, setShowChannelSettings] = useState(false);
+  const [pins, setPins] = useState([]);
+  const [showPins, setShowPins] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [reactionPickerId, setReactionPickerId] = useState(null);
+  const [wsSearchOpen, setWsSearchOpen] = useState(false);
+  const [wsSearchQuery, setWsSearchQuery] = useState("");
+  const [wsSearchResults, setWsSearchResults] = useState(null);
+  const [wsSearching, setWsSearching] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
   const [typingIds, setTypingIds] = useState([]);
@@ -146,8 +127,6 @@ export default function App() {
   const [project, setProject] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [newProject, setNewProject] = useState("");
-  const [newTask, setNewTask] = useState("");
-  const [newPriority, setNewPriority] = useState("medium");
   const [openTaskId, setOpenTaskId] = useState(null);
   const [comments, setComments] = useState([]);
   const [commentDraft, setCommentDraft] = useState("");
@@ -171,6 +150,12 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [tick, setTick] = useState(0);
   const [autosave, setAutosave] = useState(localStorage.getItem("autosave") !== "off");
+  const [askOpen, setAskOpen] = useState(false);
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askLoading, setAskLoading] = useState(false);
+  const [askError, setAskError] = useState("");
+  const [askAnswer, setAskAnswer] = useState(null);
+  const [askSources, setAskSources] = useState([]);
   const versionRef = useRef(0);
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
@@ -178,9 +163,16 @@ export default function App() {
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
+  const skipScrollRef = useRef(false);
   const membersRef = useRef([]);
+  const workspaceMembersRef = useRef([]);
+  const tokenRef = useRef(token);
   const typingTimers = useRef({});
   const lastTypingSent = useRef(0);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   const t = themes[theme];
   const s = makeStyles(t, isMobile);
@@ -196,13 +188,31 @@ export default function App() {
     if (isMobile) setSidebarOpen(false);
   }
 
-  function logout() {
+  function logout(reason = "") {
+    const msg = typeof reason === "string" ? reason : "";
+    if (!msg) {
+      fetch(API + P.logout, { method: "POST", credentials: "include" }).catch(() => {});
+    }
     localStorage.removeItem("token");
+    tokenRef.current = "";
     setToken("");
     setMe(null);
     setWorkspace(null);
+    setWorkspaceMembers([]);
+    workspaceMembersRef.current = [];
+    setShowWorkspaceMembers(false);
     setChannel(null);
     setMessages([]);
+    setPins([]);
+    setShowPins(false);
+    setShowChannelSettings(false);
+    setWsSearchOpen(false);
+    setWsSearchResults(null);
+    setAskOpen(false);
+    setAskQuestion("");
+    setAskError("");
+    setAskAnswer(null);
+    setAskSources([]);
     setDoc(null);
     setUnread({});
     setMembers([]);
@@ -210,23 +220,46 @@ export default function App() {
     setProjects([]);
     setProject(null);
     setTasks([]);
+    setNotice("");
+    setAuthError(msg);
   }
 
-  async function api(path, options = {}) {
+  function loginWithToken(tk) {
+    localStorage.setItem("token", tk);
+    tokenRef.current = tk;
+    setToken(tk);
+    setNotice("");
+    setAuthError("");
+  }
+
+  async function api(path, options = {}, overrideToken) {
+    const activeToken = overrideToken || tokenRef.current;
     const res = await fetch(API + path, {
       ...options,
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${activeToken}`,
         ...(options.headers || {}),
       },
     });
     if (res.status === 401) {
-      logout();
-      throw new Error("Session expired. Log in again.");
+      if (!overrideToken) {
+        const nextToken = await refreshAccessToken();
+        if (nextToken) {
+          loginWithToken(nextToken);
+          return api(path, options, nextToken);
+        }
+      }
+      logout(SESSION_EXPIRED);
+      throw new Error(SESSION_EXPIRED);
     }
+    if (res.status === 204) return null;
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(errorText(data, `Request failed (${res.status})`));
+    if (!res.ok) {
+      const err = new Error(errorText(data, `Request failed (${res.status})`));
+      err.status = res.status;
+      throw err;
+    }
     return data;
   }
 
@@ -237,6 +270,7 @@ export default function App() {
     try {
       const res = await fetch(API + (view === "login" ? P.login : P.register), {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           view === "login"
@@ -251,8 +285,7 @@ export default function App() {
         setAuthError("Account created. Log in now.");
         return;
       }
-      localStorage.setItem("token", data.access_token);
-      setToken(data.access_token);
+      loginWithToken(data.access_token);
     } catch (err) {
       setAuthError(err.message === "Failed to fetch" ? "Cannot reach the server." : err.message);
     }
@@ -292,10 +325,55 @@ export default function App() {
     }
   }
 
+  async function loadWorkspaceMembers(wid) {
+    try {
+      const rows = list(await api(P.workspaceMembers(wid)));
+      workspaceMembersRef.current = rows;
+      setWorkspaceMembers(rows);
+    } catch {
+      workspaceMembersRef.current = [];
+      setWorkspaceMembers([]);
+    }
+  }
+
+  async function changeWorkspaceRole(userId, role) {
+    try {
+      await api(P.workspaceMember(workspace.id, userId), {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      });
+      await loadWorkspaceMembers(workspace.id);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function removeWorkspaceMember(userId, displayName) {
+    if (!window.confirm(`Remove ${displayName} from ${workspace.name}?`)) return;
+    try {
+      await api(P.workspaceMember(workspace.id, userId), { method: "DELETE" });
+      await loadWorkspaceMembers(workspace.id);
+      if (channel) loadMembers(workspace.id, channel.id);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
   async function openWorkspace(w) {
     setWorkspace(w);
     setChannel(null);
     setMessages([]);
+    setPins([]);
+    setShowPins(false);
+    setShowChannelSettings(false);
+    setShowWorkspaceMembers(false);
+    setWsSearchOpen(false);
+    setWsSearchResults(null);
+    setAskOpen(false);
+    setAskQuestion("");
+    setAskError("");
+    setAskAnswer(null);
+    setAskSources([]);
     setInviteToken("");
     setDoc(null);
     setProject(null);
@@ -304,6 +382,7 @@ export default function App() {
     setFilter("");
     setUnread({});
     setShowMembers(false);
+    loadWorkspaceMembers(w.id);
     loadDocs(w.id);
     loadProjects(w.id);
     try {
@@ -317,8 +396,12 @@ export default function App() {
     e.preventDefault();
     if (!newChannel) return;
     try {
-      await api(P.channels(workspace.id), { method: "POST", body: JSON.stringify({ name: newChannel }) });
+      await api(P.channels(workspace.id), {
+        method: "POST",
+        body: JSON.stringify({ name: newChannel, is_private: newChannelPrivate }),
+      });
       setNewChannel("");
+      setNewChannelPrivate(false);
       setChannels(list(await api(P.channels(workspace.id))));
     } catch (err) {
       setNotice(err.message);
@@ -354,9 +437,14 @@ export default function App() {
     }
   }
 
-  async function loadTasks(wid, pid) {
+  async function loadTasks(wid, pid, filters = {}) {
     try {
-      const rows = list(await api(P.tasks(wid, pid)));
+      const params = new URLSearchParams();
+      if (filters.q) params.set("q", filters.q);
+      if (filters.priority) params.set("priority", filters.priority);
+      if (filters.assignee_id) params.set("assignee_id", filters.assignee_id);
+      const qs = params.toString();
+      const rows = list(await api(`${P.tasks(wid, pid)}${qs ? `?${qs}` : ""}`));
       setTasks([...rows].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
     } catch (err) {
       setNotice(err.message);
@@ -392,29 +480,25 @@ export default function App() {
     }
   }
 
-  async function createTask(e) {
-    e.preventDefault();
-    const title = newTask.trim();
-    if (!title) return;
+  async function createTask(payload) {
     try {
       const created = await api(P.tasks(workspace.id, project.id), {
         method: "POST",
-        body: JSON.stringify({ title, priority: newPriority }),
+        body: JSON.stringify(payload),
       });
       setTasks((prev) => [...prev, created]);
-      setNewTask("");
     } catch (err) {
       setNotice(err.message);
     }
   }
 
-  async function moveTask(task, status) {
+  async function updateTask(taskId, changes) {
     try {
-      const updated = await api(P.task(workspace.id, project.id, task.id), {
+      const updated = await api(P.task(workspace.id, project.id, taskId), {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(changes),
       });
-      setTasks((prev) => prev.map((x) => (x.id === task.id ? { ...x, ...updated } : x)));
+      setTasks((prev) => prev.map((x) => (x.id === taskId ? { ...x, ...updated } : x)));
     } catch (err) {
       setNotice(err.message);
     }
@@ -471,10 +555,47 @@ export default function App() {
     setConflict(false);
   }
 
+  async function askWorkspaceAI() {
+    if (!workspace || askLoading) return;
+    const question = askQuestion.trim();
+    if (!question) {
+      setAskError("Please enter a question.");
+      return;
+    }
+    if (question.length > 1000) {
+      setAskError("Question must be 1000 characters or fewer.");
+      return;
+    }
+    setAskLoading(true);
+    setAskError("");
+    try {
+      const data = await api(P.ask(workspace.id), {
+        method: "POST",
+        body: JSON.stringify({ question }),
+      });
+      setAskAnswer(data?.answer ?? "");
+      setAskSources(Array.isArray(data?.sources) ? data.sources : []);
+    } catch (err) {
+      if (err.status === 502) {
+        setAskError("AI is unavailable, try again later");
+      } else if (err.status === 403 || err.status === 404) {
+        setAskError("You are not a member of this workspace.");
+      } else if (err.status === 422) {
+        setAskError("Question must be between 1 and 1000 characters.");
+      } else {
+        setAskError(err.message);
+      }
+    } finally {
+      setAskLoading(false);
+    }
+  }
+
   async function openDoc(d) {
     setChannel(null);
     setMessages([]);
     setProject(null);
+    setShowWorkspaceMembers(false);
+    setWsSearchOpen(false);
     try {
       const full = await api(P.doc(workspace.id, d.id));
       setDoc(full);
@@ -582,28 +703,225 @@ export default function App() {
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
   }
 
+  async function loadPins(wid, cid) {
+    try {
+      setPins(list(await api(P.pins(wid, cid))));
+    } catch {
+      setPins([]);
+    }
+  }
+
   async function openChannel(c) {
     setDoc(null);
     setProject(null);
     setMsgSearch("");
-    try {
-      await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
-    } catch (err) {
-      setNotice(err.message);
+    setWsSearchOpen(false);
+    setShowWorkspaceMembers(false);
+    setShowMembers(false);
+    setShowChannelSettings(false);
+    setShowPins(false);
+    setReactionPickerId(null);
+    let activeChannel = c;
+    if (!c.is_member) {
+      try {
+        activeChannel = await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
+        setChannels((prev) => prev.map((x) => (x.id === c.id ? { ...x, ...activeChannel } : x)));
+      } catch (err) {
+        setNotice(err.message);
+      }
     }
-    setChannel(c);
+    setChannel(activeChannel);
     setMessages([]);
+    setPins([]);
+    setHasMoreMessages(false);
     closeIfMobile();
     setTypingIds([]);
     setEditingId(null);
     loadMembers(workspace.id, c.id);
+    loadPins(workspace.id, c.id);
     markRead(workspace.id, c.id);
     try {
-      const data = list(await api(P.messages(workspace.id, c.id)));
+      const data = list(await api(`${P.messages(workspace.id, c.id)}?limit=50`));
       // Show oldest first, whichever order the server returns
       setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
+      setHasMoreMessages(data.length === 50);
     } catch (err) {
       setNotice(err.message);
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!workspace || !channel || !messages.length || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const oldest = messages[0];
+      const older = list(
+        await api(`${P.messages(workspace.id, channel.id)}?limit=50&before=${encodeURIComponent(oldest.id)}`)
+      );
+      const sortedOlder = [...older].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      skipScrollRef.current = true;
+      setMessages((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...sortedOlder.filter((x) => !seen.has(x.id)), ...prev];
+      });
+      setHasMoreMessages(older.length === 50);
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  async function addChannelMember(userId) {
+    try {
+      const rows = list(
+        await api(P.members(workspace.id, channel.id), {
+          method: "POST",
+          body: JSON.stringify({ user_id: userId }),
+        })
+      );
+      membersRef.current = rows;
+      setMembers(rows);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function changeChannelMemberRole(userId, role) {
+    try {
+      const rows = list(
+        await api(P.channelMember(workspace.id, channel.id, userId), {
+          method: "PATCH",
+          body: JSON.stringify({ role }),
+        })
+      );
+      membersRef.current = rows;
+      setMembers(rows);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function removeChannelMember(userId) {
+    try {
+      await api(P.channelMember(workspace.id, channel.id, userId), { method: "DELETE" });
+      const next = members.filter((m) => m.id !== userId);
+      membersRef.current = next;
+      setMembers(next);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function leaveCurrentChannel() {
+    if (!window.confirm(`Leave #${channel.name}?`)) return;
+    try {
+      await api(P.leaveChannel(workspace.id, channel.id), { method: "DELETE" });
+      setChannel(null);
+      setMessages([]);
+      setPins([]);
+      setMembers([]);
+      membersRef.current = [];
+      setShowMembers(false);
+      setShowChannelSettings(false);
+      setChannels(list(await api(P.channels(workspace.id))));
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function updateChannelSettings({ name, topic }) {
+    try {
+      const body = { topic: topic || null };
+      if (name && name !== channel.name) body.name = name;
+      const updated = await api(P.channel(workspace.id, channel.id), {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      setChannel((prev) => (prev ? { ...prev, ...updated } : updated));
+      setChannels((prev) => prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)));
+      setShowChannelSettings(false);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function togglePin(m) {
+    const isPinned = pins.some((p) => p.id === m.id);
+    try {
+      await api(`${P.pins(workspace.id, channel.id)}/${m.id}`, {
+        method: isPinned ? "DELETE" : "POST",
+      });
+      await loadPins(workspace.id, channel.id);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function unpinById(messageId) {
+    try {
+      await api(`${P.pins(workspace.id, channel.id)}/${messageId}`, { method: "DELETE" });
+      await loadPins(workspace.id, channel.id);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function toggleReaction(m, emoji) {
+    const existing = (m.reactions || []).find((r) => r.emoji === emoji);
+    try {
+      if (existing?.mine) {
+        await api(`${P.reactions(workspace.id, channel.id, m.id)}/${encodeURIComponent(emoji)}`, {
+          method: "DELETE",
+        });
+        setMessages((prev) =>
+          prev.map((x) => {
+            if (x.id !== m.id) return x;
+            const next = (x.reactions || [])
+              .map((r) => (r.emoji === emoji ? { ...r, count: r.count - 1, mine: false } : r))
+              .filter((r) => r.count > 0);
+            return { ...x, reactions: next };
+          })
+        );
+      } else {
+        const summary = list(
+          await api(P.reactions(workspace.id, channel.id, m.id), {
+            method: "POST",
+            body: JSON.stringify({ emoji }),
+          })
+        );
+        setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions: summary } : x)));
+      }
+      setReactionPickerId(null);
+    } catch (err) {
+      setNotice(err.message);
+    }
+  }
+
+  async function runWorkspaceSearch() {
+    const q = wsSearchQuery.trim();
+    if (q.length < 2) {
+      setNotice("Enter at least 2 characters to search the workspace.");
+      return;
+    }
+    setWsSearching(true);
+    try {
+      const rows = list(
+        await api(`${P.search(workspace.id)}?q=${encodeURIComponent(q)}&limit=50`)
+      );
+      setWsSearchResults(rows);
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setWsSearching(false);
+    }
+  }
+
+  function jumpToChannelById(cid) {
+    const target = channels.find((c) => c.id === cid);
+    if (target) {
+      setWsSearchOpen(false);
+      openChannel(target);
     }
   }
 
@@ -638,7 +956,9 @@ export default function App() {
   }
 
   // Reads from a ref so socket handlers always see the latest members
-  const nameOf = (uid) => membersRef.current.find((x) => x.id === uid)?.display_name;
+  const nameOf = (uid) =>
+    membersRef.current.find((x) => x.id === uid)?.display_name ||
+    workspaceMembersRef.current.find((x) => x.user_id === uid)?.display_name;
 
   function showTyping(uid, on) {
     clearTimeout(typingTimers.current[uid]);
@@ -723,6 +1043,49 @@ export default function App() {
           if (id) setMessages((prev) => prev.filter((x) => x.id !== id));
           return;
         }
+        if (data.event === "reaction.added" && data.user_id !== myIdHere) {
+          setMessages((prev) =>
+            prev.map((x) => {
+              if (x.id !== data.message_id) return x;
+              const cur = x.reactions || [];
+              const found = cur.some((r) => r.emoji === data.emoji);
+              const next = found
+                ? cur.map((r) => (r.emoji === data.emoji ? { ...r, count: r.count + 1 } : r))
+                : [...cur, { emoji: data.emoji, count: 1, mine: false }];
+              return { ...x, reactions: next };
+            })
+          );
+          return;
+        }
+        if (data.event === "reaction.removed" && data.user_id !== myIdHere) {
+          setMessages((prev) =>
+            prev.map((x) => {
+              if (x.id !== data.message_id) return x;
+              const next = (x.reactions || [])
+                .map((r) => (r.emoji === data.emoji ? { ...r, count: r.count - 1 } : r))
+                .filter((r) => r.count > 0);
+              return { ...x, reactions: next };
+            })
+          );
+          return;
+        }
+        if (data.event === "message.pinned" || data.event === "message.unpinned") {
+          loadPins(workspace.id, channel.id);
+          return;
+        }
+        if (data.event === "channel.updated") {
+          setChannel((prev) =>
+            prev && prev.id === data.channel_id
+              ? { ...prev, name: data.name, topic: data.topic }
+              : prev
+          );
+          setChannels((prev) =>
+            prev.map((c) =>
+              c.id === data.channel_id ? { ...c, name: data.name, topic: data.topic } : c
+            )
+          );
+          return;
+        }
         if (data.event !== "message.created") return;
         const m = data.message;
         addMessage(m);
@@ -742,7 +1105,13 @@ export default function App() {
       ws.onclose = (e) => {
         setLive(false);
         if (closed) return;
-        if (e.code === 4401) return logout();
+        if (e.code === 4401) {
+          refreshAccessToken().then((nextTk) => {
+            if (nextTk) loginWithToken(nextTk);
+            else logout(SESSION_EXPIRED);
+          });
+          return;
+        }
         if (e.code === 4403 || e.code === 4404) {
           setNotice("You do not have access to this channel.");
           return;
@@ -777,7 +1146,7 @@ export default function App() {
       current.onmessage = (e) => {
         const data = JSON.parse(e.data);
         if (data.event === "doc.deleted") {
-          setNotice("This document was deleted.");
+          setNotice("This note was deleted.");
           setDoc(null);
           loadDocs(workspace.id);
           return;
@@ -794,9 +1163,15 @@ export default function App() {
       current.onclose = (e) => {
         setDocLive(false);
         if (closed) return;
-        if (e.code === 4401) return logout();
+        if (e.code === 4401) {
+          refreshAccessToken().then((nextTk) => {
+            if (nextTk) loginWithToken(nextTk);
+            else logout(SESSION_EXPIRED);
+          });
+          return;
+        }
         if (e.code === 4403 || e.code === 4404) {
-          setNotice("You do not have access to this document.");
+          setNotice("You do not have access to this note.");
           return;
         }
         retry = setTimeout(connect, 3000);
@@ -814,22 +1189,29 @@ export default function App() {
 
   // ---- Files ---------------------------------------------------------------
   // XMLHttpRequest instead of fetch, because fetch cannot report upload progress
-  function xhrUpload(file) {
+  function xhrUpload(file, overrideToken) {
     return new Promise((resolve, reject) => {
       const form = new FormData();
       form.append("file", file);
       const xhr = new XMLHttpRequest();
       xhr.open("POST", `${API}${P.files(workspace.id, channel.id)}`);
-      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      xhr.setRequestHeader("Authorization", `Bearer ${overrideToken || tokenRef.current}`);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) setProgress({ name: file.name, pct: Math.round((e.loaded / e.total) * 100) });
       };
-      xhr.onload = () => {
+      xhr.onload = async () => {
         let data = null;
         try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
         if (xhr.status === 401) {
-          logout();
-          return reject(new Error("Session expired. Log in again."));
+          if (!overrideToken) {
+            const nextTk = await refreshAccessToken();
+            if (nextTk) {
+              loginWithToken(nextTk);
+              return xhrUpload(file, nextTk).then(resolve, reject);
+            }
+          }
+          logout(SESSION_EXPIRED);
+          return reject(new Error(SESSION_EXPIRED));
         }
         if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
         reject(new Error(errorText(data, `Upload failed (${xhr.status})`)));
@@ -887,12 +1269,21 @@ export default function App() {
     }
   }
 
-  async function downloadFile(m) {
+  async function downloadFile(m, overrideToken) {
     try {
       const res = await fetch(`${API}${P.files(workspace.id, m.channel_id)}/${m.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${overrideToken || tokenRef.current}` },
       });
-      if (res.status === 401) return logout();
+      if (res.status === 401) {
+        if (!overrideToken) {
+          const nextTk = await refreshAccessToken();
+          if (nextTk) {
+            loginWithToken(nextTk);
+            return downloadFile(m, nextTk);
+          }
+        }
+        return logout(SESSION_EXPIRED);
+      }
       if (!res.ok) throw new Error(`Download failed (${res.status})`);
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
@@ -942,6 +1333,10 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    if (skipScrollRef.current) {
+      skipScrollRef.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
@@ -989,7 +1384,7 @@ export default function App() {
   if (!token) {
     return (
       <div style={s.center}>
-        <form onSubmit={submitAuth} style={s.card}>
+        <form onSubmit={submitAuth} style={s.loginCard}>
           <h2 style={{ margin: 0 }}>{view === "login" ? "Log in to Nexus" : "Create your account"}</h2>
           {view === "register" && (
             <input style={s.input} placeholder="Your name" value={displayName}
@@ -1008,10 +1403,7 @@ export default function App() {
           <div style={s.googleWrap}>
             <GoogleButton
               api={API}
-              onSuccess={(tk) => {
-                localStorage.setItem("token", tk);
-                setToken(tk);
-              }}
+              onSuccess={loginWithToken}
             />
           </div>
           <button type="button" style={s.link} onClick={toggleTheme}>
@@ -1038,6 +1430,8 @@ export default function App() {
     : messages;
 
   const words = docContent.trim() ? docContent.trim().split(/\s+/).length : 0;
+  const isChannelAdmin = members.some((m) => m.id === myId && m.role === "admin");
+  const pinnedIds = new Set(pins.map((p) => p.id));
   const hamburger = isMobile && (
     <button type="button" style={s.link} onClick={() => setSidebarOpen(true)}>☰</button>
   );
@@ -1050,7 +1444,7 @@ export default function App() {
         <aside style={s.sidebar}>
           <div style={s.sideHead}>
             <strong>Nexus</strong>
-            <button style={{ ...s.link, color: t.sideMuted }} onClick={logout}>Log out</button>
+            <button style={{ ...s.link, color: t.sideMuted }} onClick={() => logout()}>Log out</button>
           </div>
           {me && <p style={s.me}>Signed in as {me.display_name}</p>}
 
@@ -1072,23 +1466,29 @@ export default function App() {
 
           {workspace && (
             <>
-              <input style={{ ...s.small, flex: "none", marginTop: 14 }} placeholder="Filter channels and docs"
+              <input style={{ ...s.small, flex: "none", marginTop: 14 }} placeholder="Filter channels and notes"
                 value={filter} onChange={(e) => setFilter(e.target.value)} />
 
               <p style={s.label}>Channels</p>
               {shownChannels.map((c) => (
                 <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
                   onClick={() => openChannel(c)}>
-                  # {c.name}
+                  {c.is_private ? "🔒 " : "# "}{c.name}
                   {unread[c.id] > 0 && channel?.id !== c.id && <span style={s.badge}>{unread[c.id]}</span>}
                 </button>
               ))}
-              <form onSubmit={createChannel} style={s.row}>
-                <input style={s.small} placeholder="new-channel" value={newChannel}
-                  onChange={(e) =>
-                    setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
-                  } />
-                <button style={s.smallBtn}>Add</button>
+              <form onSubmit={createChannel} style={{ display: "grid", gap: 6, marginTop: 5 }}>
+                <div style={{ ...s.row, marginTop: 0 }}>
+                  <input style={s.small} placeholder="new-channel" value={newChannel}
+                    onChange={(e) =>
+                      setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
+                    } />
+                  <button style={s.smallBtn}>Add</button>
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 16, color: t.sideMuted, paddingLeft: 4, cursor: "pointer" }}>
+                  <input type="checkbox" checked={newChannelPrivate} onChange={(e) => setNewChannelPrivate(e.target.checked)} />
+                  Private channel
+                </label>
               </form>
 
               <p style={s.label}>Projects</p>
@@ -1102,17 +1502,35 @@ export default function App() {
                 <button style={s.smallBtn}>Add</button>
               </form>
 
-              <p style={s.label}>Docs</p>
+              <p style={s.label}>Notes</p>
               {shownDocs.map((d) => (
                 <button key={d.id} style={{ ...s.item, ...(doc?.id === d.id ? s.active : {}) }}
                   onClick={() => openDoc(d)}>{d.title}</button>
               ))}
               <form onSubmit={createDoc} style={s.row}>
-                <input style={s.small} placeholder="New doc" value={newDoc}
+                <input style={s.small} placeholder="New note" value={newDoc}
                   onChange={(e) => setNewDoc(e.target.value)} />
                 <button style={s.smallBtn}>Add</button>
               </form>
+              <button style={s.item} onClick={() => {
+                setChannel(null);
+                setProject(null);
+                setShowWorkspaceMembers(false);
+                setWsSearchOpen(false);
+                setAskOpen((v) => !v);
+                closeIfMobile();
+              }}>
+                ✨ Ask AI
+              </button>
 
+              <button style={s.item} onClick={() => {
+                setDoc(null);
+                setProject(null);
+                setShowWorkspaceMembers((v) => !v);
+                closeIfMobile();
+              }}>
+                👥 Workspace members ({workspaceMembers.length})
+              </button>
               <button style={s.item} onClick={createInvite}>Create invite</button>
               {inviteToken && (
                 <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
@@ -1164,10 +1582,26 @@ export default function App() {
                   Autosave
                 </label>
                 {conflict && <button style={s.link} onClick={loadLatest}>Load latest</button>}
+                <button type="button" style={s.link} onClick={() => setAskOpen((v) => !v)}>✨ Ask AI</button>
                 <button style={s.button} onClick={saveDoc}>Save</button>
                 <button style={s.link} onClick={deleteDoc}>Delete</button>
               </span>
             </header>
+            {askOpen && (
+              <AskAiPanel
+                question={askQuestion}
+                loading={askLoading}
+                error={askError}
+                answer={askAnswer}
+                sources={askSources}
+                onQuestionChange={setAskQuestion}
+                onAsk={askWorkspaceAI}
+                onOpenSource={(src) => openDoc({ id: src.document_id, title: src.title })}
+                onClose={() => setAskOpen(false)}
+                s={s}
+                t={t}
+              />
+            )}
             {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
             <textarea style={s.editor} value={docContent} placeholder="Start writing…"
               onChange={(e) => {
@@ -1178,112 +1612,159 @@ export default function App() {
               }} />
           </>
         ) : project ? (
-          <>
-            <header style={s.header}>
-              <span style={s.headLeft}>
-                {hamburger}
-                <strong>▦ {project.name}</strong>
-              </span>
-              <span style={s.headRight}>
-                <span style={{ color: t.muted, fontSize: 16 }}>{tasks.length} tasks</span>
-              </span>
-            </header>
-
-            {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
-
-            <form onSubmit={createTask} style={{ ...s.composer, borderTop: 0, borderBottom: `1px solid ${t.border}` }}>
-              <input style={s.input} placeholder="New task title" value={newTask}
-                onChange={(e) => setNewTask(e.target.value)} />
-              <select style={s.select} value={newPriority} onChange={(e) => setNewPriority(e.target.value)}>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-              <button style={s.button}>Add task</button>
-            </form>
-
-            <div style={s.board}>
-              {COLUMNS.map((col) => {
-                const colTasks = tasks.filter((x) => x.status === col.key);
-                return (
-                  <div key={col.key} style={s.column}>
-                    <div style={s.colHead}>{col.label} · {colTasks.length}</div>
-                    {colTasks.length === 0 && <div style={s.colEmpty}>Nothing here</div>}
-                    {colTasks.map((task) => (
-                      <div key={task.id} style={s.card}>
-                        <div style={{ fontWeight: 600 }}>{task.title}</div>
-                        <div style={s.cardMeta}>
-                          <span style={{ ...s.chip, background: PRIORITY_COLOR[task.priority] || t.muted }}>
-                            {task.priority}
-                          </span>
-                          {task.due_at && <span>Due {dayOf(task.due_at)}</span>}
-                        </div>
-                        <div style={s.cardActions}>
-                          {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
-                            <button key={c.key} style={{ ...s.link, fontSize: 16 }}
-                              onClick={() => moveTask(task, c.key)}>→ {c.label}</button>
-                          ))}
-                          <button style={{ ...s.link, fontSize: 16 }} onClick={() => toggleComments(task)}>
-                            💬 Comments
-                          </button>
-                        </div>
-                        {openTaskId === task.id && (
-                          <div style={s.commentBox}>
-                            {comments.length === 0 && <div style={s.colEmpty}>No comments yet</div>}
-                            {comments.map((c) => (
-                              <div key={c.id} style={s.comment}>
-                                <small style={{ color: t.muted, fontWeight: 600 }}>
-                                  {c.author_id === myId
-                                    ? "You"
-                                    : nameOf(c.author_id) || String(c.author_id || "").slice(0, 6)}
-                                  {timeOf(c.created_at) && ` · ${timeOf(c.created_at)}`}
-                                </small>
-                                <div>{c.body}</div>
-                              </div>
-                            ))}
-                            <form onSubmit={(e) => addComment(e, task)} style={s.row}>
-                              <input style={s.small} placeholder="Write a comment" value={commentDraft}
-                                onChange={(e) => setCommentDraft(e.target.value)} />
-                              <button style={s.smallBtn}>Post</button>
-                            </form>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          </>
+          <ProjectBoard
+            project={project}
+            tasks={tasks}
+            workspaceMembers={workspaceMembers}
+            myId={myId}
+            nameOf={nameOf}
+            dayOf={dayOf}
+            timeOf={timeOf}
+            notice={notice}
+            onClearNotice={() => setNotice("")}
+            hamburger={hamburger}
+            openTaskId={openTaskId}
+            comments={comments}
+            commentDraft={commentDraft}
+            onCommentDraftChange={setCommentDraft}
+            onCreateTask={createTask}
+            onUpdateTask={updateTask}
+            onToggleComments={toggleComments}
+            onAddComment={addComment}
+            onFilterTasks={(filters) => loadTasks(workspace.id, project.id, filters)}
+            s={s}
+            t={t}
+          />
         ) : (
           <>
             <header style={s.header}>
               <span style={s.headLeft}>
                 {hamburger}
-                <strong>{channel ? `# ${channel.name}` : workspace ? workspace.name : "Nexus"}</strong>
-              </span>
-              {channel && (
-                <span style={s.headRight}>
-                  <button type="button" style={s.link} onClick={() => setShowMembers((v) => !v)}>
-                    👥 {members.length}
-                  </button>
-                  <input style={s.search} placeholder="Search this channel" value={msgSearch}
-                    onChange={(e) => setMsgSearch(e.target.value)} />
-                  <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
-                    {live ? "● Live" : "Connecting…"}
-                  </span>
+                <span style={{ display: "grid", minWidth: 0 }}>
+                  <strong>
+                    {channel ? `${channel.is_private ? "🔒" : "#"} ${channel.name}` : workspace ? workspace.name : "Nexus"}
+                  </strong>
+                  {channel?.topic && <small style={s.topicSub}>{channel.topic}</small>}
                 </span>
-              )}
+              </span>
+              <span style={s.headRight}>
+                {workspace && (
+                  <>
+                    <button type="button" style={s.link} onClick={() => setAskOpen((v) => !v)}>
+                      ✨ Ask AI
+                    </button>
+                    <button type="button" style={s.link} onClick={() => setWsSearchOpen((v) => !v)}>
+                      🔍 Search
+                    </button>
+                  </>
+                )}
+                {channel && (
+                  <>
+                    <button type="button" style={s.link} onClick={() => setShowPins((v) => !v)}>
+                      📌 {pins.length}
+                    </button>
+                    <button type="button" style={s.link} onClick={() => setShowMembers((v) => !v)}>
+                      👥 {members.length}
+                    </button>
+                    <button type="button" style={s.link} onClick={() => setShowChannelSettings((v) => !v)}>
+                      ⚙
+                    </button>
+                    <input style={s.search} placeholder="Filter loaded" value={msgSearch}
+                      onChange={(e) => setMsgSearch(e.target.value)} />
+                    <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
+                      {live ? "● Live" : "Connecting…"}
+                    </span>
+                  </>
+                )}
+              </span>
             </header>
 
+            {workspace && showWorkspaceMembers && (
+              <WorkspaceMembersPanel
+                workspace={workspace}
+                members={workspaceMembers}
+                myId={myId}
+                onChangeRole={changeWorkspaceRole}
+                onRemoveMember={removeWorkspaceMember}
+                onClose={() => setShowWorkspaceMembers(false)}
+                s={s}
+                t={t}
+              />
+            )}
+
+            {workspace && wsSearchOpen && (
+              <WorkspaceSearchBar
+                query={wsSearchQuery}
+                results={wsSearchResults}
+                searching={wsSearching}
+                channels={channels}
+                nameOf={nameOf}
+                timeOf={timeOf}
+                dayOf={dayOf}
+                onQueryChange={setWsSearchQuery}
+                onSearch={runWorkspaceSearch}
+                onSelectChannel={jumpToChannelById}
+                onClose={() => setWsSearchOpen(false)}
+                s={s}
+                t={t}
+              />
+            )}
+
+            {workspace && askOpen && (
+              <AskAiPanel
+                question={askQuestion}
+                loading={askLoading}
+                error={askError}
+                answer={askAnswer}
+                sources={askSources}
+                onQuestionChange={setAskQuestion}
+                onAsk={askWorkspaceAI}
+                onOpenSource={(src) => openDoc({ id: src.document_id, title: src.title })}
+                onClose={() => setAskOpen(false)}
+                s={s}
+                t={t}
+              />
+            )}
+
+            {channel && showChannelSettings && (
+              <ChannelSettingsBar
+                key={channel.id}
+                channel={channel}
+                isChannelAdmin={isChannelAdmin}
+                onSave={updateChannelSettings}
+                onClose={() => setShowChannelSettings(false)}
+                s={s}
+                t={t}
+              />
+            )}
+
             {channel && showMembers && (
-              <div style={s.membersBar}>
-                {members.map((mb) => (
-                  <span key={mb.id} style={s.memberChip}>
-                    {mb.display_name}{mb.role === "admin" ? " · admin" : ""}
-                  </span>
-                ))}
-              </div>
+              <ChannelMembersBar
+                members={members}
+                workspaceMembers={workspaceMembers}
+                myId={myId}
+                isChannelAdmin={isChannelAdmin}
+                isPrivate={channel.is_private}
+                onAddMember={addChannelMember}
+                onChangeRole={changeChannelMemberRole}
+                onRemoveMember={removeChannelMember}
+                onLeaveChannel={leaveCurrentChannel}
+                s={s}
+                t={t}
+              />
+            )}
+
+            {channel && showPins && (
+              <PinnedMessagesBar
+                pins={pins}
+                isChannelAdmin={isChannelAdmin}
+                nameOf={nameOf}
+                timeOf={timeOf}
+                onUnpin={unpinById}
+                onClose={() => setShowPins(false)}
+                s={s}
+                t={t}
+              />
             )}
 
             {notice && (
@@ -1295,12 +1776,24 @@ export default function App() {
               onDragLeave={onDragLeave} onDrop={onDrop}>
               <div style={s.messages}>
                 {!channel && <p style={s.empty}>Pick a workspace, then a channel or project.</p>}
+                {channel && hasMoreMessages && !mq && (
+                  <button
+                    type="button"
+                    style={s.loadMoreBtn}
+                    disabled={loadingOlder}
+                    onClick={loadOlderMessages}
+                  >
+                    {loadingOlder ? "Loading older messages…" : "Load older messages"}
+                  </button>
+                )}
                 {channel && messages.length > 0 && shownMessages.length === 0 && (
                   <p style={s.empty}>No messages match your search.</p>
                 )}
                 {shownMessages.map((m, i) => {
                   const own = m.user_id === myId;
                   const showDay = i === 0 || dayOf(shownMessages[i - 1].created_at) !== dayOf(m.created_at);
+                  const isPinned = pinnedIds.has(m.id);
+                  const reactionsList = m.reactions || [];
                   return (
                     <Fragment key={m.id}>
                       {showDay && dayOf(m.created_at) && <div style={s.daySep}>{dayOf(m.created_at)}</div>}
@@ -1308,6 +1801,7 @@ export default function App() {
                         <small style={{ ...s.sender, ...(own ? { color: "#cfe7e1" } : {}) }}>
                           {own ? "You" : m.user_name || nameOf(m.user_id) || m.user_email || String(m.user_id || "").slice(0, 6)}
                           {timeOf(m.created_at) && ` · ${timeOf(m.created_at)}`}
+                          {isPinned && " · 📌 Pinned"}
                         </small>
                         {m.file ? (
                           isImage(m.file.filename) ? (
@@ -1337,10 +1831,57 @@ export default function App() {
                             {m.edited_at && <small style={s.edited}> (edited)</small>}
                           </div>
                         )}
-                        {own && editingId !== m.id && (
+
+                        {reactionsList.length > 0 && (
+                          <div style={s.reactionsRow}>
+                            {reactionsList.map((r) => (
+                              <button
+                                key={r.emoji}
+                                type="button"
+                                style={{ ...s.reactionPill, ...(r.mine ? s.reactionMine : {}) }}
+                                onClick={() => toggleReaction(m, r.emoji)}
+                              >
+                                {r.emoji} {r.count}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {reactionPickerId === m.id && (
+                          <div style={s.emojiPicker}>
+                            {QUICK_EMOJIS.map((em) => (
+                              <button
+                                key={em}
+                                type="button"
+                                style={s.emojiBtn}
+                                onClick={() => toggleReaction(m, em)}
+                              >
+                                {em}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {editingId !== m.id && (
                           <div style={s.actions}>
-                            {!m.file && <button style={s.act} onClick={() => startEdit(m)}>Edit</button>}
-                            <button style={s.act} onClick={() => removeMessage(m)}>Delete</button>
+                            <button
+                              type="button"
+                              style={s.act}
+                              onClick={() => setReactionPickerId((cur) => (cur === m.id ? null : m.id))}
+                            >
+                              😊+
+                            </button>
+                            {isChannelAdmin && (
+                              <button type="button" style={s.act} onClick={() => togglePin(m)}>
+                                {isPinned ? "Unpin" : "Pin"}
+                              </button>
+                            )}
+                            {own && !m.file && (
+                              <button type="button" style={s.act} onClick={() => startEdit(m)}>Edit</button>
+                            )}
+                            {own && (
+                              <button type="button" style={s.act} onClick={() => removeMessage(m)}>Delete</button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1407,7 +1948,7 @@ const themes = {
 function makeStyles(t, mobile) {
   return {
     center: { minHeight: "100vh", display: "grid", placeItems: "center", background: t.centerBg, color: t.text },
-    card: { zoom: Z, display: "grid", gap: 18, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: "48px 44px", background: t.card, color: t.text, borderRadius: 18 },
+    loginCard: { zoom: Z, display: "grid", gap: 18, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: "48px 44px", background: t.card, color: t.text, borderRadius: 18 },
     authBtn: { padding: "17px 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
     googleWrap: { display: "grid", justifyItems: "center", minHeight: 44 },
     app: { zoom: Z, position: "relative", overflow: "hidden", display: "flex", height: `${100 / Z}vh`, color: t.text, background: t.bg },
@@ -1451,7 +1992,7 @@ function makeStyles(t, mobile) {
     editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: t.text, background: t.bg },
     badge: { marginLeft: 10, background: "#e8a33d", color: "#1b1608", borderRadius: 999, padding: "2px 10px", fontSize: 17, fontWeight: 700 },
     membersBar: { display: "flex", flexWrap: "wrap", gap: 10, padding: "12px 32px", borderBottom: `1px solid ${t.border}`, background: t.msg },
-    memberChip: { fontSize: 18, color: t.text, background: t.bg, border: `1px solid ${t.border}`, padding: "6px 14px", borderRadius: 999 },
+    memberChip: { display: "inline-flex", alignItems: "center", fontSize: 18, color: t.text, background: t.bg, border: `1px solid ${t.border}`, padding: "6px 14px", borderRadius: 999 },
     actions: { display: "flex", gap: 14, marginTop: 4 },
     act: { background: "transparent", border: 0, color: "inherit", opacity: 0.75, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
     edited: { opacity: 0.7, fontSize: 15 },
@@ -1467,5 +2008,21 @@ function makeStyles(t, mobile) {
     cardActions: { display: "flex", flexWrap: "wrap", gap: 14 },
     commentBox: { display: "grid", gap: 8, borderTop: `1px solid ${t.border}`, paddingTop: 10 },
     comment: { display: "grid", gap: 2, fontSize: 18 },
+    topicSub: { color: t.muted, fontSize: 15, fontWeight: 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+    panelBar: { display: "grid", gap: 10, padding: "14px 32px", borderBottom: `1px solid ${t.border}`, background: t.msg },
+    panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, fontSize: 18 },
+    membersWrap: { display: "flex", flexWrap: "wrap", gap: 10 },
+    chipActions: { display: "inline-flex", gap: 8, marginLeft: 10 },
+    chipBtn: { background: "transparent", border: 0, color: t.link, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
+    inlineForm: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" },
+    smallInput: { flex: 1, minWidth: 160, padding: "10px 14px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18 },
+    smallSelect: { padding: "10px 12px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18 },
+    pinCard: { background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "10px 14px", fontSize: 18, display: "grid", gap: 4 },
+    loadMoreBtn: { alignSelf: "center", background: t.msg, color: t.link, border: `1px solid ${t.border}`, borderRadius: 999, padding: "8px 18px", fontSize: 16, fontWeight: 600, cursor: "pointer" },
+    reactionsRow: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 },
+    reactionPill: { background: "rgba(0,0,0,0.08)", color: "inherit", border: `1px solid ${t.border}`, borderRadius: 999, padding: "2px 10px", fontSize: 15, fontWeight: 600, cursor: "pointer" },
+    reactionMine: { background: "#e8a33d", color: "#1b1608", borderColor: "#e8a33d" },
+    emojiPicker: { display: "flex", gap: 6, marginTop: 6, background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "4px 8px", width: "fit-content" },
+    emojiBtn: { background: "transparent", border: 0, cursor: "pointer", fontSize: 20, padding: "2px 4px" },
   };
 }
