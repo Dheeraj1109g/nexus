@@ -2,7 +2,8 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from app.modules.ai.indexer import reindex_in_background
 from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.models import User
@@ -77,6 +78,7 @@ async def update_one(
     workspace_id: uuid.UUID,
     doc_id: uuid.UUID,
     data: DocumentUpdate,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -101,8 +103,9 @@ async def update_one(
             "doc": DocumentResponse.model_validate(doc).model_dump(mode="json"),
         },
     )
+    if "content" in data.model_fields_set:
+        background_tasks.add_task(reindex_in_background, doc.id)
     return doc
-
 
 @router.delete("/{doc_id}", status_code=204)
 async def delete_one(
