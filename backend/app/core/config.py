@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     voyage_api_key: SecretStr = SecretStr("")
     voyage_model: str = "voyage-4-lite"
     voyage_base_url: str = "https://api.voyageai.com/v1"
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
 
 @lru_cache  # build once, then reuse
 def get_settings() -> Settings:

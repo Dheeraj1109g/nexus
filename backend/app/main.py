@@ -21,6 +21,7 @@ from app.modules.workspaces.members_router import router as members_router
 from app.modules.workspaces.router import router as workspaces_router
 from app.modules.docs.router import router as docs_router
 from app.modules.docs.ws_router import router as docs_ws_router
+from app.modules.ai.router import router as ai_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -56,7 +57,8 @@ def create_app() -> FastAPI:
         search_router,
         pins_router,
         docs_router,
-        docs_ws_router
+        docs_ws_router,
+        ai_router
     ):
         app.include_router(router, prefix="/api/v1")
     return app

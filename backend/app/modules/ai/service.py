@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.ai import embeddings
 from app.modules.ai.models import DocChunk
 from app.modules.docs.models import Document
-
+from app.modules.ai import embeddings, llm
 
 @dataclass
 class Hit:
@@ -31,3 +31,14 @@ async def search_chunks(
         .limit(limit)
     )
     return [Hit(*row) for row in rows]
+
+NO_ANSWER = "I couldn't find anything relevant in this workspace's documents."
+
+
+async def ask(session: AsyncSession, workspace_id: uuid.UUID, question: str):
+    hits = await search_chunks(session, workspace_id, question)
+    if not hits:
+        return NO_ANSWER, []
+    reply = await llm.answer(question, [(h.title, h.text) for h in hits])
+    titles = {h.document_id: h.title for h in hits}  # one entry per doc, in rank order
+    return reply, [{"document_id": doc_id, "title": title} for doc_id, title in titles.items()]
