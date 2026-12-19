@@ -1,107 +1,20 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import GoogleButton from "./GoogleButton";
+import { useEffect, useRef, useState } from "react";
 import { API, P, SESSION_EXPIRED, WS_API, errorText, refreshAccessToken } from "./api";
-import {
-  ChannelMembersBar,
-  ChannelSettingsBar,
-  PinnedMessagesBar,
-} from "./components/ChannelBars";
-import ProjectBoard from "./components/ProjectBoard";
-import WorkspaceMembersPanel from "./components/WorkspaceMembersPanel";
 import AskAiPanel from "./components/AskAiPanel";
+import AuthScreen from "./components/AuthScreen";
+import ChannelFeed from "./components/ChannelFeed";
+import { MenuIcon } from "./components/Icons";
+import NotesEditor from "./components/NotesEditor";
+import ProjectBoard from "./components/ProjectBoard";
+import Sidebar from "./components/Sidebar";
 import {
-  ArrowRightIcon,
-  BoardIcon,
-  HashIcon,
-  LockIcon,
-  MenuIcon,
-  NoteIcon,
-  PaperclipIcon,
-  PinIcon,
-  PlusIcon,
-  SettingsIcon,
-  SparkleIcon,
-  SunMoonIcon,
-  UsersIcon,
-} from "./components/Icons";
-
-const MAX_UPLOAD = 5 * 1024 * 1024;
-const MAX_CHANNEL_NAME = 24;
-const QUICK_EMOJIS = ["👍", "❤️", "😂", "🎉", "👀", "🚀"];
-
-const list = (d) => (Array.isArray(d) ? d : d?.items || []);
-const isImage = (name = "") => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
-const initials = (name = "") =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || "")
-    .join("") || "?";
-
-function userIdFromToken(token) {
-  try {
-    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(part)).sub;
-  } catch {
-    return null;
-  }
-}
-
-function timeOf(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function dayOf(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
-}
-
-// Loads an image with the login token and shows it inline
-function ImageThumb({ url, token, filename, onDownload, muted }) {
-  const [src, setSrc] = useState("");
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    let objectUrl = "";
-    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("bad"))))
-      .then((blob) => {
-        if (!alive) return;
-        objectUrl = URL.createObjectURL(blob);
-        setSrc(objectUrl);
-      })
-      .catch(() => alive && setFailed(true));
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [url, token]);
-
-  if (failed) {
-    return (
-      <button type="button" className="nx-link-btn" style={{ color: "inherit" }} onClick={onDownload}>
-        <PaperclipIcon size={14} /> {filename}
-      </button>
-    );
-  }
-  if (!src) return <div style={{ color: muted, fontSize: 13 }}>Loading image…</div>;
-  return (
-    <div style={{ display: "grid", gap: 6 }}>
-      <img
-        src={src}
-        alt={filename}
-        onClick={() => window.open(src, "_blank")}
-        style={{ maxWidth: 320, maxHeight: 280, borderRadius: 12, cursor: "zoom-in", display: "block" }}
-      />
-      <button type="button" className="nx-link-btn" style={{ color: "inherit", fontSize: 12.5 }} onClick={onDownload}>
-        <PaperclipIcon size={13} /> {filename}
-      </button>
-    </div>
-  );
-}
+  MAX_UPLOAD,
+  dayOf,
+  list,
+  resolveDisplayName,
+  timeOf,
+  userIdFromToken,
+} from "./utils";
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
@@ -204,6 +117,7 @@ export default function App() {
   const tokenRef = useRef(token);
   const typingTimers = useRef({});
   const lastTypingSent = useRef(0);
+  const handlersRef = useRef({});
 
   useEffect(() => {
     tokenRef.current = token;
@@ -214,6 +128,10 @@ export default function App() {
   }, [theme]);
 
   const myId = userIdFromToken(token);
+  const workspaceId = workspace?.id;
+  const channelId = channel?.id;
+  const channelName = channel?.name;
+  const docId = doc?.id;
 
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
@@ -385,8 +303,8 @@ export default function App() {
     }
   }
 
-  async function removeWorkspaceMember(userId, displayName) {
-    if (!window.confirm(`Remove ${displayName} from ${workspace.name}?`)) return;
+  async function removeWorkspaceMember(userId, name) {
+    if (!window.confirm(`Remove ${name} from ${workspace.name}?`)) return;
     try {
       await api(P.workspaceMember(workspace.id, userId), { method: "DELETE" });
       await loadWorkspaceMembers(workspace.id);
@@ -576,9 +494,9 @@ export default function App() {
   }
 
   // ---- Docs ----------------------------------------------------------------
-  async function loadDocs(workspaceId) {
+  async function loadDocs(wid) {
     try {
-      setDocs(list(await api(P.docs(workspaceId))));
+      setDocs(list(await api(P.docs(wid))));
     } catch (err) {
       setNotice(err.message);
     }
@@ -757,8 +675,6 @@ export default function App() {
     }
   }
 
-  // Saves what is in the editor right now. If you kept typing while the save
-  // was in flight, your newer text is kept and saved again after.
   async function saveDoc() {
     if (!doc || savingRef.current) return;
     savingRef.current = true;
@@ -820,12 +736,11 @@ export default function App() {
     localStorage.setItem("autosave", on ? "on" : "off");
   }
 
-  // Autosave 1.5 seconds after you stop typing
   useEffect(() => {
-    if (!doc || !dirty || conflict || !autosave) return;
-    const timer = setTimeout(saveDoc, 1500);
+    if (!docId || !dirty || conflict || !autosave) return;
+    const timer = setTimeout(() => handlersRef.current.saveDoc?.(), 1500);
     return () => clearTimeout(timer);
-  }, [docTitle, docContent, dirty, conflict, autosave, tick]);
+  }, [docId, docTitle, docContent, dirty, conflict, autosave, tick]);
 
   // ---- Messages ------------------------------------------------------------
   function addMessage(m) {
@@ -872,7 +787,6 @@ export default function App() {
     markRead(wid, c.id);
     try {
       const data = list(await api(`${P.messages(wid, c.id)}?limit=50`));
-      // Show oldest first, whichever order the server returns
       setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
       setHasMoreMessages(data.length === 50);
     } catch (err) {
@@ -1029,15 +943,6 @@ export default function App() {
   }
 
   // ---- Unread, members, typing, edit/delete ---------------------------------
-  async function loadUnread(wid) {
-    try {
-      const rows = list(await api(P.unread(wid)));
-      setUnread(Object.fromEntries(rows.map((r) => [r.channel_id, r.unread])));
-    } catch {
-      /* badges are optional */
-    }
-  }
-
   async function markRead(wid, cid) {
     try {
       await api(P.read(wid, cid), { method: "POST" });
@@ -1058,10 +963,9 @@ export default function App() {
     }
   }
 
-  // Reads from a ref so socket handlers always see the latest members
-  const nameOf = (uid) =>
-    membersRef.current.find((x) => x.id === uid)?.display_name ||
-    workspaceMembersRef.current.find((x) => x.user_id === uid)?.display_name;
+  const nameOf = (uid) => resolveDisplayName(uid, members, workspaceMembers);
+  const nameOfFromRef = (uid) =>
+    resolveDisplayName(uid, membersRef.current, workspaceMembersRef.current);
 
   function showTyping(uid, on) {
     clearTimeout(typingTimers.current[uid]);
@@ -1117,23 +1021,41 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    handlersRef.current = {
+      api,
+      saveDoc,
+      loadPins,
+      markRead,
+      addMessage,
+      showTyping,
+      nameOfFromRef,
+      loadDocs,
+      applyDoc,
+      loginWithToken,
+      logout,
+      channelName,
+    };
+  });
+
   // One socket per open channel; reconnect every 3 seconds if it drops
   useEffect(() => {
-    if (!token || !workspace || !channel) return;
+    if (!token || !workspaceId || !channelId) return;
     const myIdHere = userIdFromToken(token);
     let closed = false;
     let retry;
 
     function connect() {
       const ws = new WebSocket(
-        `${WS_API}${P.socket(workspace.id, channel.id)}?token=${encodeURIComponent(token)}`
+        `${WS_API}${P.socket(workspaceId, channelId)}?token=${encodeURIComponent(token)}`
       );
       socketRef.current = ws;
       ws.onopen = () => setLive(true);
       ws.onmessage = (e) => {
+        const h = handlersRef.current;
         const data = JSON.parse(e.data);
         if (data.event === "user.typing") {
-          if (data.user_id !== myIdHere) showTyping(data.user_id, data.typing);
+          if (data.user_id !== myIdHere) h.showTyping(data.user_id, data.typing);
           return;
         }
         if (data.event === "message.edited") {
@@ -1173,7 +1095,7 @@ export default function App() {
           return;
         }
         if (data.event === "message.pinned" || data.event === "message.unpinned") {
-          loadPins(workspace.id, channel.id);
+          h.loadPins(workspaceId, channelId);
           return;
         }
         if (data.event === "channel.updated") {
@@ -1191,16 +1113,15 @@ export default function App() {
         }
         if (data.event !== "message.created") return;
         const m = data.message;
-        addMessage(m);
-        showTyping(m.user_id, false);
-        if (m.user_id !== myIdHere && !document.hidden) markRead(workspace.id, channel.id);
-        // Tab in the background: count unread and show a notification
+        h.addMessage(m);
+        h.showTyping(m.user_id, false);
+        if (m.user_id !== myIdHere && !document.hidden) h.markRead(workspaceId, channelId);
         if (document.hidden && m.user_id !== myIdHere) {
           unreadRef.current += 1;
           document.title = `(${unreadRef.current}) Nexus`;
           if ("Notification" in window && Notification.permission === "granted") {
-            new Notification(`#${channel.name}`, {
-              body: `${nameOf(m.user_id) || m.user_name || "Someone"}: ${m.file ? "sent a file" : m.body}`,
+            new Notification(`#${h.channelName || "channel"}`, {
+              body: `${h.nameOfFromRef(m.user_id) || m.user_name || "Someone"}: ${m.file ? "sent a file" : m.body}`,
             });
           }
         }
@@ -1208,10 +1129,11 @@ export default function App() {
       ws.onclose = (e) => {
         setLive(false);
         if (closed) return;
+        const h = handlersRef.current;
         if (e.code === 4401) {
           refreshAccessToken().then((nextTk) => {
-            if (nextTk) loginWithToken(nextTk);
-            else logout(SESSION_EXPIRED);
+            if (nextTk) h.loginWithToken(nextTk);
+            else h.logout(SESSION_EXPIRED);
           });
           return;
         }
@@ -1231,11 +1153,11 @@ export default function App() {
       socketRef.current = null;
       setLive(false);
     };
-  }, [token, workspace?.id, channel?.id]);
+  }, [token, workspaceId, channelId]);
 
   // One socket per open document; reconnect every 3 seconds if it drops
   useEffect(() => {
-    if (!token || !workspace || !doc) return;
+    if (!token || !workspaceId || !docId) return;
     const myIdHere = userIdFromToken(token);
     let closed = false;
     let retry;
@@ -1243,15 +1165,16 @@ export default function App() {
 
     function connect() {
       current = new WebSocket(
-        `${WS_API}${P.docSocket(workspace.id, doc.id)}?token=${encodeURIComponent(token)}`
+        `${WS_API}${P.docSocket(workspaceId, docId)}?token=${encodeURIComponent(token)}`
       );
       current.onopen = () => setDocLive(true);
       current.onmessage = (e) => {
+        const h = handlersRef.current;
         const data = JSON.parse(e.data);
         if (data.event === "doc.deleted") {
           setNotice("This note was deleted.");
           setDoc(null);
-          loadDocs(workspace.id);
+          h.loadDocs(workspaceId);
           return;
         }
         if (data.event !== "doc.updated" || data.by === myIdHere) return;
@@ -1260,16 +1183,17 @@ export default function App() {
           setConflict(true);
           setNotice("Someone else saved a newer version. Load it, or keep typing and your save will be rejected.");
         } else {
-          applyDoc(data.doc);
+          h.applyDoc(data.doc);
         }
       };
       current.onclose = (e) => {
         setDocLive(false);
         if (closed) return;
+        const h = handlersRef.current;
         if (e.code === 4401) {
           refreshAccessToken().then((nextTk) => {
-            if (nextTk) loginWithToken(nextTk);
-            else logout(SESSION_EXPIRED);
+            if (nextTk) h.loginWithToken(nextTk);
+            else h.logout(SESSION_EXPIRED);
           });
           return;
         }
@@ -1288,10 +1212,9 @@ export default function App() {
       current?.close();
       setDocLive(false);
     };
-  }, [token, workspace?.id, doc?.id]);
+  }, [token, workspaceId, docId]);
 
   // ---- Files ---------------------------------------------------------------
-  // XMLHttpRequest instead of fetch, because fetch cannot report upload progress
   function xhrUpload(file, overrideToken) {
     return new Promise((resolve, reject) => {
       const form = new FormData();
@@ -1343,7 +1266,7 @@ export default function App() {
 
   function pickFiles(e) {
     const files = [...e.target.files];
-    e.target.value = ""; // lets you pick the same file again
+    e.target.value = "";
     sendFiles(files);
   }
 
@@ -1409,7 +1332,6 @@ export default function App() {
       ws.send(JSON.stringify({ body }));
       return;
     }
-    // Socket is down: fall back to a normal POST
     try {
       const m = await api(P.messages(workspace.id, channel.id), {
         method: "POST",
@@ -1431,8 +1353,24 @@ export default function App() {
   // ---- Small effects -------------------------------------------------------
   useEffect(() => {
     if (!token) return;
-    loadWorkspaces();
-    api(P.me).then(setMe).catch(() => {});
+    let cancelled = false;
+    handlersRef.current
+      .api(P.workspaces)
+      .then((d) => {
+        if (!cancelled) setWorkspaces(list(d));
+      })
+      .catch((err) => {
+        if (!cancelled) setNotice(err.message);
+      });
+    handlersRef.current
+      .api(P.me)
+      .then((u) => {
+        if (!cancelled) setMe(u);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   useEffect(() => {
@@ -1449,7 +1387,6 @@ export default function App() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Clear the unread count in the tab title when you come back
   useEffect(() => {
     const reset = () => {
       if (!document.hidden) {
@@ -1465,113 +1402,58 @@ export default function App() {
     };
   }, []);
 
-  // Unread badges for the other channels, refreshed every 15 seconds
   useEffect(() => {
-    if (!token || !workspace) return;
-    loadUnread(workspace.id);
-    const id = setInterval(() => loadUnread(workspace.id), 15000);
-    return () => clearInterval(id);
-  }, [token, workspace?.id]);
+    if (!token || !workspaceId) return;
+    let cancelled = false;
+    const fetchUnread = () => {
+      handlersRef.current
+        .api(P.unread(workspaceId))
+        .then((d) => {
+          if (!cancelled) {
+            const rows = list(d);
+            setUnread(Object.fromEntries(rows.map((r) => [r.channel_id, r.unread])));
+          }
+        })
+        .catch(() => {});
+    };
+    fetchUnread();
+    const id = setInterval(fetchUnread, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [token, workspaceId]);
 
-  // Coming back to the tab marks the open channel as read
   useEffect(() => {
-    if (!workspace || !channel) return;
+    if (!workspaceId || !channelId) return;
     const onVisible = () => {
-      if (!document.hidden) markRead(workspace.id, channel.id);
+      if (!document.hidden) handlersRef.current.markRead(workspaceId, channelId);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [workspace?.id, channel?.id]);
+  }, [workspaceId, channelId]);
 
   // ---- Screens -------------------------------------------------------------
   if (!token) {
     return (
-      <div className="nx-auth-wrap">
-        <div className="nx-bezel-shell nx-animate-in">
-          <form onSubmit={submitAuth} className="nx-auth-card">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <span className="nx-brand-badge">
-                <span className="nx-brand-mark">
-                  <SparkleIcon size={16} />
-                </span>
-                Nexus
-              </span>
-              <button type="button" className="nx-pill-btn" onClick={toggleTheme}>
-                <SunMoonIcon dark={theme === "dark"} size={14} />
-                {theme === "light" ? "Dark" : "Light"}
-              </button>
-            </div>
-            <div>
-              <h2 style={{ margin: "4px 0 4px", fontSize: 22, letterSpacing: "-0.02em" }}>
-                {view === "login" ? "Welcome back" : "Create your account"}
-              </h2>
-              <p style={{ margin: 0, fontSize: 13.5, color: "var(--muted)" }}>
-                {view === "login"
-                  ? "Sign in to your workspaces, tasks, and notes."
-                  : "Get started with your team in seconds."}
-              </p>
-            </div>
-            {view === "register" && (
-              <input
-                className="nx-input"
-                placeholder="Full name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                required
-              />
-            )}
-            <input
-              className="nx-input"
-              type="email"
-              placeholder="Email address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <input
-              className="nx-input"
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-            {authError && (
-              <div
-                style={{
-                  background: "var(--danger-soft)",
-                  color: "var(--danger)",
-                  padding: "8px 12px",
-                  borderRadius: 10,
-                  fontSize: 13,
-                  fontWeight: 500,
-                }}
-              >
-                {authError}
-              </div>
-            )}
-            <button className="nx-btn" style={{ width: "100%", padding: "11px 18px" }}>
-              {view === "login" ? "Log in" : "Create account"}
-              <ArrowRightIcon size={15} />
-            </button>
-            <div style={{ display: "flex", justifyContent: "center" }}>
-              <GoogleButton api={API} onSuccess={loginWithToken} />
-            </div>
-            <div style={{ textAlign: "center", fontSize: 13, color: "var(--muted)" }}>
-              <button
-                type="button"
-                className="nx-link-btn"
-                onClick={() => {
-                  setView(view === "login" ? "register" : "login");
-                  setAuthError("");
-                }}
-              >
-                {view === "login" ? "Need an account? Sign up" : "Already have an account? Log in"}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        view={view}
+        onToggleView={() => {
+          setView(view === "login" ? "register" : "login");
+          setAuthError("");
+        }}
+        email={email}
+        onEmailChange={setEmail}
+        password={password}
+        onPasswordChange={setPassword}
+        displayName={displayName}
+        onDisplayNameChange={setDisplayName}
+        authError={authError}
+        onSubmit={submitAuth}
+        onGoogleSuccess={loginWithToken}
+      />
     );
   }
 
@@ -1586,7 +1468,9 @@ export default function App() {
         (m) =>
           (m.body || "").toLowerCase().includes(mq) ||
           (m.file?.filename || "").toLowerCase().includes(mq) ||
-          (m.user_name || nameOf(m.user_id) || "").toLowerCase().includes(mq)
+          (m.user_name || resolveDisplayName(m.user_id, members, workspaceMembers) || "")
+            .toLowerCase()
+            .includes(mq)
       )
     : messages;
 
@@ -1604,325 +1488,99 @@ export default function App() {
       {isMobile && sidebarOpen && <div className="nx-backdrop" onClick={() => setSidebarOpen(false)} />}
 
       {(!isMobile || sidebarOpen) && (
-        <aside className={`nx-sidebar ${isMobile ? "nx-sidebar-mobile" : ""}`}>
-          <div className="nx-side-top">
-            <span className="nx-brand-badge" style={{ color: "var(--side-text)" }}>
-              <span className="nx-brand-mark" style={{ width: 26, height: 26, borderRadius: 8 }}>
-                <SparkleIcon size={14} />
-              </span>
-              Nexus
-            </span>
-            <button
-              type="button"
-              className="nx-link-btn"
-              style={{ color: "var(--side-muted)", fontSize: 12.5 }}
-              onClick={() => logout()}
-            >
-              Log out
-            </button>
-          </div>
-
-          {me && (
-            <div className="nx-user-pill">
-              <span className="nx-avatar">{initials(me.display_name)}</span>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {me.display_name}
-              </span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            className={`nx-ai-cta ${askOpen ? "is-active" : ""}`}
-            onClick={() => {
-              setDoc(null);
-              setProject(null);
-              setChannel(null);
-              setShowWorkspaceMembers(false);
-              setAskOpen(true);
-              closeIfMobile();
-            }}
-          >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <SparkleIcon size={15} /> Ask AI
-            </span>
-            <ArrowRightIcon size={13} />
-          </button>
-
-          <div className="nx-sec-head">
-            <span>Workspaces</span>
-            <div style={{ display: "inline-flex", gap: 2 }}>
-              <button
-                type="button"
-                className="nx-icon-btn"
-                title="Join with invite token"
-                onClick={() => { setShowJoinWs((v) => !v); setShowAddWs(false); }}
-                style={{ fontSize: 11, width: "auto", padding: "0 6px" }}
-              >
-                Join
-              </button>
-              <button
-                type="button"
-                className="nx-icon-btn"
-                title="Create workspace"
-                onClick={() => { setShowAddWs((v) => !v); setShowJoinWs(false); }}
-              >
-                <PlusIcon size={14} />
-              </button>
-            </div>
-          </div>
-
-          {showAddWs && (
-            <form
-              onSubmit={(e) => { createWorkspace(e); setShowAddWs(false); }}
-              className="nx-side-form"
-            >
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  className="nx-side-input"
-                  placeholder="Workspace name"
-                  value={newWorkspace}
-                  onChange={(e) => setNewWorkspace(e.target.value)}
-                  autoFocus
-                />
-                <button className="nx-btn-sm">Add</button>
-              </div>
-            </form>
-          )}
-          {showJoinWs && (
-            <form
-              onSubmit={(e) => { joinWorkspace(e); setShowJoinWs(false); }}
-              className="nx-side-form"
-            >
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  className="nx-side-input"
-                  placeholder="Invite token"
-                  value={joinToken}
-                  onChange={(e) => setJoinToken(e.target.value)}
-                  autoFocus
-                />
-                <button className="nx-btn-sm">Join</button>
-              </div>
-            </form>
-          )}
-
-          {workspaces.map((w) => (
-            <button
-              key={w.id}
-              className={`nx-nav-item ${!askOpen && workspace?.id === w.id ? "is-active" : ""}`}
-              onClick={() => openWorkspace(w)}
-            >
-              <span className="nx-nav-label">{w.name}</span>
-            </button>
-          ))}
-
-          {workspace && (
-            <>
-              <input
-                className="nx-side-input"
-                style={{ marginTop: 8 }}
-                placeholder="Filter channels, projects, notes…"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              />
-
-              <div className="nx-sec-head">
-                <span>Channels</span>
-                <button
-                  type="button"
-                  className="nx-icon-btn"
-                  title="New channel"
-                  onClick={() => setShowAddCh((v) => !v)}
-                >
-                  <PlusIcon size={14} />
-                </button>
-              </div>
-              {showAddCh && (
-                <form
-                  onSubmit={(e) => { createChannel(e); setShowAddCh(false); }}
-                  className="nx-side-form"
-                >
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      className="nx-side-input"
-                      placeholder="channel-name (max 24)"
-                      maxLength={MAX_CHANNEL_NAME}
-                      value={newChannel}
-                      onChange={(e) =>
-                        setNewChannel(
-                          e.target.value
-                            .toLowerCase()
-                            .replace(/\s+/g, "-")
-                            .replace(/[^a-z0-9-]/g, "")
-                            .slice(0, MAX_CHANNEL_NAME)
-                        )
-                      }
-                      autoFocus
-                    />
-                    <button className="nx-btn-sm">Add</button>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "var(--side-muted)" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
-                      <input type="checkbox" checked={newChannelPrivate} onChange={(e) => setNewChannelPrivate(e.target.checked)} />
-                      Private channel
-                    </label>
-                    <span>{newChannel.length}/{MAX_CHANNEL_NAME}</span>
-                  </div>
-                </form>
-              )}
-              {shownChannels.map((c) => (
-                <button
-                  key={c.id}
-                  className={`nx-nav-item ${channel?.id === c.id ? "is-active" : ""}`}
-                  onClick={() => openChannel(c)}
-                >
-                  <span className="nx-nav-label">
-                    {c.is_private ? <LockIcon size={14} /> : <HashIcon size={14} />}
-                    {c.name}
-                  </span>
-                  {unread[c.id] > 0 && channel?.id !== c.id && (
-                    <span className="nx-badge">{unread[c.id]}</span>
-                  )}
-                </button>
-              ))}
-
-              <div className="nx-sec-head">
-                <span>Projects</span>
-                <button
-                  type="button"
-                  className="nx-icon-btn"
-                  title="New project"
-                  onClick={() => setShowAddProj((v) => !v)}
-                >
-                  <PlusIcon size={14} />
-                </button>
-              </div>
-              {showAddProj && (
-                <form
-                  onSubmit={(e) => { createProject(e); setShowAddProj(false); }}
-                  className="nx-side-form"
-                >
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      className="nx-side-input"
-                      placeholder="Project name"
-                      value={newProject}
-                      onChange={(e) => setNewProject(e.target.value)}
-                      autoFocus
-                    />
-                    <button className="nx-btn-sm">Add</button>
-                  </div>
-                </form>
-              )}
-              {shownProjects.map((p) => (
-                <button
-                  key={p.id}
-                  className={`nx-nav-item ${project?.id === p.id ? "is-active" : ""}`}
-                  onClick={() => openProject(p)}
-                >
-                  <span className="nx-nav-label">
-                    <BoardIcon size={14} /> {p.name}
-                  </span>
-                </button>
-              ))}
-
-              <div className="nx-sec-head">
-                <span>Notes</span>
-                <button
-                  type="button"
-                  className="nx-icon-btn"
-                  title="New note"
-                  onClick={() => setShowAddNote((v) => !v)}
-                >
-                  <PlusIcon size={14} />
-                </button>
-              </div>
-              {showAddNote && (
-                <form
-                  onSubmit={(e) => { createDoc(e); setShowAddNote(false); }}
-                  className="nx-side-form"
-                >
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      className="nx-side-input"
-                      placeholder="Note title"
-                      value={newDoc}
-                      onChange={(e) => setNewDoc(e.target.value)}
-                      autoFocus
-                    />
-                    <button className="nx-btn-sm">Add</button>
-                  </div>
-                </form>
-              )}
-              {shownDocs.map((d) => (
-                <button
-                  key={d.id}
-                  className={`nx-nav-item ${doc?.id === d.id ? "is-active" : ""}`}
-                  onClick={() => openDoc(d)}
-                >
-                  <span className="nx-nav-label">
-                    <NoteIcon size={14} /> {d.title}
-                  </span>
-                </button>
-              ))}
-
-              <div className="nx-sec-head">
-                <span>Team</span>
-              </div>
-              <button
-                className={`nx-nav-item ${showWorkspaceMembers ? "is-active" : ""}`}
-                onClick={() => {
-                  setAskOpen(false);
-                  setDoc(null);
-                  setProject(null);
-                  setShowWorkspaceMembers((v) => !v);
-                  closeIfMobile();
-                }}
-              >
-                <span className="nx-nav-label">
-                  <UsersIcon size={14} /> Members ({workspaceMembers.length})
-                </span>
-              </button>
-              <button className="nx-nav-item" onClick={createInvite}>
-                <span className="nx-nav-label">
-                  <PlusIcon size={14} /> Create invite
-                </span>
-              </button>
-              {inviteToken && (
-                <div className="nx-side-form">
-                  <small style={{ color: "var(--side-muted)", fontSize: 11.5 }}>
-                    Expires soon · shown once:
-                  </small>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      className="nx-side-input"
-                      style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}
-                      readOnly
-                      value={inviteToken}
-                      onFocus={(e) => e.target.select()}
-                    />
-                    <button type="button" className="nx-btn-sm" onClick={copyInvite}>Copy</button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          <div className="nx-side-footer">
-            <button className="nx-nav-item" onClick={toggleTheme}>
-              <span className="nx-nav-label">
-                <SunMoonIcon dark={theme === "dark"} size={14} />
-                {theme === "light" ? "Dark mode" : "Light mode"}
-              </span>
-            </button>
-            {notifPerm === "default" && (
-              <button className="nx-nav-item" onClick={enableNotifications}>
-                <span className="nx-nav-label">Enable notifications</span>
-              </button>
-            )}
-          </div>
-        </aside>
+        <Sidebar
+          isMobile={isMobile}
+          me={me}
+          askOpen={askOpen}
+          onOpenAsk={() => {
+            setDoc(null);
+            setProject(null);
+            setChannel(null);
+            setShowWorkspaceMembers(false);
+            setAskOpen(true);
+            closeIfMobile();
+          }}
+          onLogout={() => logout()}
+          workspaces={workspaces}
+          workspace={workspace}
+          onOpenWorkspace={openWorkspace}
+          showAddWs={showAddWs}
+          onToggleAddWs={() => {
+            setShowAddWs((v) => !v);
+            setShowJoinWs(false);
+          }}
+          newWorkspace={newWorkspace}
+          onNewWorkspaceChange={setNewWorkspace}
+          onCreateWorkspace={(e) => {
+            createWorkspace(e);
+            setShowAddWs(false);
+          }}
+          showJoinWs={showJoinWs}
+          onToggleJoinWs={() => {
+            setShowJoinWs((v) => !v);
+            setShowAddWs(false);
+          }}
+          joinToken={joinToken}
+          onJoinTokenChange={setJoinToken}
+          onJoinWorkspace={(e) => {
+            joinWorkspace(e);
+            setShowJoinWs(false);
+          }}
+          filter={filter}
+          onFilterChange={setFilter}
+          shownChannels={shownChannels}
+          channel={channel}
+          onOpenChannel={openChannel}
+          unread={unread}
+          showAddCh={showAddCh}
+          onToggleAddCh={() => setShowAddCh((v) => !v)}
+          newChannel={newChannel}
+          onNewChannelChange={setNewChannel}
+          newChannelPrivate={newChannelPrivate}
+          onNewChannelPrivateChange={setNewChannelPrivate}
+          onCreateChannel={(e) => {
+            createChannel(e);
+            setShowAddCh(false);
+          }}
+          shownProjects={shownProjects}
+          project={project}
+          onOpenProject={openProject}
+          showAddProj={showAddProj}
+          onToggleAddProj={() => setShowAddProj((v) => !v)}
+          newProject={newProject}
+          onNewProjectChange={setNewProject}
+          onCreateProject={(e) => {
+            createProject(e);
+            setShowAddProj(false);
+          }}
+          shownDocs={shownDocs}
+          doc={doc}
+          onOpenDoc={openDoc}
+          showAddNote={showAddNote}
+          onToggleAddNote={() => setShowAddNote((v) => !v)}
+          newDoc={newDoc}
+          onNewDocChange={setNewDoc}
+          onCreateDoc={(e) => {
+            createDoc(e);
+            setShowAddNote(false);
+          }}
+          showWorkspaceMembers={showWorkspaceMembers}
+          workspaceMembersCount={workspaceMembers.length}
+          onToggleWorkspaceMembers={() => {
+            setAskOpen(false);
+            setDoc(null);
+            setProject(null);
+            setShowWorkspaceMembers((v) => !v);
+            closeIfMobile();
+          }}
+          onCreateInvite={createInvite}
+          inviteToken={inviteToken}
+          onCopyInvite={copyInvite}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          notifPerm={notifPerm}
+          onEnableNotifications={enableNotifications}
+        />
       )}
 
       <main className="nx-main">
@@ -1955,83 +1613,35 @@ export default function App() {
             onOpenSource={openAiSource}
           />
         ) : doc ? (
-          <>
-            <header className="nx-header">
-              <span className="nx-head-left">
-                {hamburger}
-                <NoteIcon size={17} />
-                <input
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    border: 0,
-                    outline: "none",
-                    background: "transparent",
-                    color: "var(--text)",
-                    fontSize: 16,
-                    fontWeight: 700,
-                  }}
-                  value={docTitle}
-                  onChange={(e) => {
-                    setDocTitle(e.target.value);
-                    draftRef.current.title = e.target.value;
-                    dirtyRef.current = true;
-                    setDirty(true);
-                  }}
-                />
-              </span>
-              <span className="nx-head-right">
-                <span className="nx-status-pill">
-                  <span
-                    className="nx-dot"
-                    style={{ background: docLive ? "#1b8a5a" : "#e59a2e" }}
-                  />
-                  {docLive ? "Live" : "Connecting…"}
-                </span>
-                <span className="nx-status-pill">{words} words</span>
-                <span className="nx-status-pill">
-                  {saving ? "Saving…" : dirty ? "Unsaved" : "Saved"}
-                </span>
-                <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5, color: "var(--muted)", cursor: "pointer" }}>
-                  <input type="checkbox" checked={autosave} onChange={(e) => toggleAutosave(e.target.checked)} />
-                  Autosave
-                </label>
-                {conflict && (
-                  <button type="button" className="nx-pill-btn" onClick={loadLatest}>Load latest</button>
-                )}
-                <button type="button" className="nx-btn-sm" onClick={saveDoc}>Save</button>
-                <button
-                  type="button"
-                  className="nx-pill-btn"
-                  style={{ color: "var(--danger)" }}
-                  onClick={deleteDoc}
-                >
-                  Delete
-                </button>
-              </span>
-            </header>
-            {notice && (
-              <div className="nx-notice" onClick={() => setNotice("")}>
-                <span>{notice}</span>
-                <small>Dismiss</small>
-              </div>
-            )}
-            <div className="nx-editor-wrap">
-              <div className="nx-editor-page nx-animate-in">
-                <textarea
-                  className="nx-note-textarea"
-                  value={docContent}
-                  placeholder="Start writing your note…"
-                  onChange={(e) => {
-                    setDocContent(e.target.value);
-                    draftRef.current.content = e.target.value;
-                    dirtyRef.current = true;
-                    setDirty(true);
-                  }}
-                />
-              </div>
-            </div>
-          </>
+          <NotesEditor
+            hamburger={hamburger}
+            docTitle={docTitle}
+            docContent={docContent}
+            docLive={docLive}
+            words={words}
+            saving={saving}
+            dirty={dirty}
+            autosave={autosave}
+            conflict={conflict}
+            notice={notice}
+            onTitleChange={(val) => {
+              setDocTitle(val);
+              draftRef.current.title = val;
+              dirtyRef.current = true;
+              setDirty(true);
+            }}
+            onContentChange={(val) => {
+              setDocContent(val);
+              draftRef.current.content = val;
+              dirtyRef.current = true;
+              setDirty(true);
+            }}
+            onToggleAutosave={toggleAutosave}
+            onLoadLatest={loadLatest}
+            onSave={saveDoc}
+            onDelete={deleteDoc}
+            onClearNotice={() => setNotice("")}
+          />
         ) : project ? (
           <ProjectBoard
             project={project}
@@ -2055,346 +1665,74 @@ export default function App() {
             onFilterTasks={(filters) => loadTasks(workspace.id, project.id, filters)}
           />
         ) : (
-          <>
-            <header className="nx-header">
-              <span className="nx-head-left">
-                {hamburger}
-                <span style={{ display: "grid", minWidth: 0 }}>
-                  <span className="nx-head-title" title={channel ? channel.name : undefined}>
-                    {channel ? (
-                      <>
-                        {channel.is_private ? <LockIcon size={16} /> : <HashIcon size={16} />}
-                        <span className="nx-truncate">{channel.name}</span>
-                      </>
-                    ) : workspace ? (
-                      <span className="nx-truncate">{workspace.name}</span>
-                    ) : (
-                      "Nexus"
-                    )}
-                  </span>
-                  {channel?.topic && <small className="nx-head-sub">{channel.topic}</small>}
-                </span>
-              </span>
-              <span className="nx-head-right">
-                {channel && (
-                  <>
-                    <button
-                      type="button"
-                      className={`nx-pill-btn ${showPins ? "is-active" : ""}`}
-                      onClick={() => setShowPins((v) => !v)}
-                    >
-                      <PinIcon size={13} /> {pins.length}
-                    </button>
-                    <button
-                      type="button"
-                      className={`nx-pill-btn ${showMembers ? "is-active" : ""}`}
-                      onClick={() => setShowMembers((v) => !v)}
-                    >
-                      <UsersIcon size={13} /> {members.length}
-                    </button>
-                    <button
-                      type="button"
-                      className={`nx-pill-btn ${showChannelSettings ? "is-active" : ""}`}
-                      onClick={() => setShowChannelSettings((v) => !v)}
-                    >
-                      <SettingsIcon size={13} />
-                    </button>
-                    <input
-                      className="nx-input-sm"
-                      style={{ width: 170 }}
-                      placeholder="Filter loaded"
-                      value={msgSearch}
-                      onChange={(e) => setMsgSearch(e.target.value)}
-                    />
-                    <span className="nx-status-pill">
-                      <span
-                        className="nx-dot"
-                        style={{ background: live ? "#1b8a5a" : "#e59a2e" }}
-                      />
-                      {live ? "Live" : "Connecting…"}
-                    </span>
-                  </>
-                )}
-              </span>
-            </header>
-
-            {workspace && showWorkspaceMembers && (
-              <WorkspaceMembersPanel
-                workspace={workspace}
-                members={workspaceMembers}
-                myId={myId}
-                onChangeRole={changeWorkspaceRole}
-                onRemoveMember={removeWorkspaceMember}
-                onClose={() => setShowWorkspaceMembers(false)}
-              />
-            )}
-
-            {channel && showChannelSettings && (
-              <ChannelSettingsBar
-                key={channel.id}
-                channel={channel}
-                isChannelAdmin={isChannelAdmin}
-                onSave={updateChannelSettings}
-                onClose={() => setShowChannelSettings(false)}
-              />
-            )}
-
-            {channel && showMembers && (
-              <ChannelMembersBar
-                members={members}
-                workspaceMembers={workspaceMembers}
-                myId={myId}
-                isChannelAdmin={isChannelAdmin}
-                isPrivate={channel.is_private}
-                onAddMember={addChannelMember}
-                onChangeRole={changeChannelMemberRole}
-                onRemoveMember={removeChannelMember}
-                onLeaveChannel={leaveCurrentChannel}
-              />
-            )}
-
-            {channel && showPins && (
-              <PinnedMessagesBar
-                pins={pins}
-                isChannelAdmin={isChannelAdmin}
-                nameOf={nameOf}
-                timeOf={timeOf}
-                onUnpin={unpinById}
-                onClose={() => setShowPins(false)}
-              />
-            )}
-
-            {notice && (
-              <div className="nx-notice" onClick={() => setNotice("")}>
-                <span>{notice}</span>
-                <small>Dismiss</small>
-              </div>
-            )}
-
-            <div
-              className="nx-feed-wrap"
-              onDragEnter={onDragEnter}
-              onDragOver={(e) => channel && e.preventDefault()}
-              onDragLeave={onDragLeave}
-              onDrop={onDrop}
-            >
-              <div className="nx-feed">
-                {!channel && (
-                  <div className="nx-empty-state nx-animate-in">
-                    <div className="nx-brand-mark" style={{ width: 44, height: 44, borderRadius: 14 }}>
-                      <HashIcon size={20} />
-                    </div>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
-                      {workspace ? `Welcome to ${workspace.name}` : "Select or create a workspace"}
-                    </div>
-                    <div style={{ fontSize: 13.5 }}>
-                      Pick a channel, project board, or note from the sidebar—or open Ask AI to search across your work.
-                    </div>
-                  </div>
-                )}
-
-                {channel && hasMoreMessages && !mq && (
-                  <button
-                    type="button"
-                    className="nx-pill-btn"
-                    style={{ alignSelf: "center" }}
-                    disabled={loadingOlder}
-                    onClick={loadOlderMessages}
-                  >
-                    {loadingOlder ? "Loading older messages…" : "Load older messages"}
-                  </button>
-                )}
-
-                {channel && messages.length > 0 && shownMessages.length === 0 && (
-                  <div className="nx-empty-state">No messages match your filter.</div>
-                )}
-
-                {shownMessages.map((m, i) => {
-                  const own = m.user_id === myId;
-                  const showDay = i === 0 || dayOf(shownMessages[i - 1].created_at) !== dayOf(m.created_at);
-                  const isPinned = pinnedIds.has(m.id);
-                  const reactionsList = m.reactions || [];
-                  const senderLabel = own
-                    ? "You"
-                    : m.user_name || nameOf(m.user_id) || m.user_email || String(m.user_id || "").slice(0, 6);
-                  return (
-                    <Fragment key={m.id}>
-                      {showDay && dayOf(m.created_at) && <div className="nx-day-sep">{dayOf(m.created_at)}</div>}
-                      <div className={`nx-msg-row ${own ? "is-own" : ""}`}>
-                        <div className="nx-msg-meta">
-                          <span>{senderLabel}</span>
-                          {timeOf(m.created_at) && <span>· {timeOf(m.created_at)}</span>}
-                          {isPinned && <span>· Pinned</span>}
-                        </div>
-                        {m.file ? (
-                          isImage(m.file.filename) ? (
-                            <ImageThumb
-                              url={`${API}${P.files(workspace.id, m.channel_id)}/${m.id}`}
-                              token={token}
-                              filename={m.file.filename}
-                              onDownload={() => downloadFile(m)}
-                              muted={own ? "rgba(255,255,255,0.78)" : "var(--muted)"}
-                            />
-                          ) : (
-                            <button
-                              type="button"
-                              className="nx-link-btn"
-                              style={{ color: own ? "#ffffff" : "var(--accent)" }}
-                              onClick={() => downloadFile(m)}
-                            >
-                              <PaperclipIcon size={14} /> {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
-                            </button>
-                          )
-                        ) : editingId === m.id ? (
-                          <form
-                            onSubmit={(e) => { e.preventDefault(); saveEdit(m); }}
-                            style={{ display: "flex", gap: 6, alignItems: "center" }}
-                          >
-                            <input
-                              className="nx-input-sm"
-                              style={{ flex: 1 }}
-                              value={editText}
-                              autoFocus
-                              onChange={(e) => setEditText(e.target.value)}
-                            />
-                            <button className="nx-btn-sm">Save</button>
-                            <button
-                              type="button"
-                              className="nx-link-btn"
-                              style={{ color: own ? "#ffffff" : "var(--accent)" }}
-                              onClick={() => setEditingId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </form>
-                        ) : (
-                          <div>
-                            {m.body}
-                            {m.edited_at && (
-                              <small style={{ opacity: 0.72, fontSize: 11.5 }}> (edited)</small>
-                            )}
-                          </div>
-                        )}
-
-                        {reactionsList.length > 0 && (
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 4 }}>
-                            {reactionsList.map((r) => (
-                              <button
-                                key={r.emoji}
-                                type="button"
-                                className={`nx-reaction-pill ${r.mine ? "is-mine" : ""}`}
-                                onClick={() => toggleReaction(m, r.emoji)}
-                              >
-                                {r.emoji} {r.count}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {reactionPickerId === m.id && (
-                          <div
-                            style={{
-                              display: "inline-flex",
-                              gap: 4,
-                              marginTop: 4,
-                              background: "var(--surface)",
-                              border: "1px solid var(--ring)",
-                              borderRadius: 999,
-                              padding: "3px 8px",
-                              width: "fit-content",
-                            }}
-                          >
-                            {QUICK_EMOJIS.map((em) => (
-                              <button
-                                key={em}
-                                type="button"
-                                style={{ background: "transparent", border: 0, cursor: "pointer", fontSize: 16, padding: "2px 4px" }}
-                                onClick={() => toggleReaction(m, em)}
-                              >
-                                {em}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {editingId !== m.id && (
-                          <div className="nx-msg-actions">
-                            <button
-                              type="button"
-                              className="nx-act-btn"
-                              onClick={() => setReactionPickerId((cur) => (cur === m.id ? null : m.id))}
-                            >
-                              React
-                            </button>
-                            {isChannelAdmin && (
-                              <button type="button" className="nx-act-btn" onClick={() => togglePin(m)}>
-                                {isPinned ? "Unpin" : "Pin"}
-                              </button>
-                            )}
-                            {own && !m.file && (
-                              <button type="button" className="nx-act-btn" onClick={() => startEdit(m)}>
-                                Edit
-                              </button>
-                            )}
-                            {own && (
-                              <button type="button" className="nx-act-btn" onClick={() => removeMessage(m)}>
-                                Delete
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </Fragment>
-                  );
-                })}
-                <div ref={bottomRef} />
-              </div>
-              {dragging && <div className="nx-drop-overlay">Drop files to upload (5 MB max)</div>}
-            </div>
-
-            {channel && typingIds.length > 0 && (
-              <div style={{ padding: "4px 24px", fontSize: 12.5, color: "var(--muted)" }}>
-                {typingIds.map((id) => nameOf(id) || "Someone").join(", ")}{" "}
-                {typingIds.length > 1 ? "are" : "is"} typing…
-              </div>
-            )}
-
-            {progress && (
-              <div style={{ padding: "6px 24px", fontSize: 12.5, color: "var(--muted)" }}>
-                <div>Uploading {progress.name} · {progress.pct}%</div>
-                <div style={{ height: 5, borderRadius: 999, background: "var(--ring)", marginTop: 4, overflow: "hidden" }}>
-                  <div style={{ height: "100%", width: `${progress.pct}%`, background: "var(--accent)", transition: "width 0.15s" }} />
-                </div>
-              </div>
-            )}
-
-            {channel && (
-              <div className="nx-composer-shell">
-                <div className="nx-composer-bezel">
-                  <form onSubmit={sendMessage} className="nx-composer">
-                    <label
-                      className="nx-icon-btn"
-                      title="Attach file"
-                      style={{ color: "var(--muted)", cursor: "pointer" }}
-                    >
-                      <PaperclipIcon size={16} />
-                      <input type="file" multiple hidden onChange={pickFiles} />
-                    </label>
-                    <input
-                      className="nx-composer-input"
-                      placeholder={`Message #${channel.name}`}
-                      value={draft}
-                      onChange={onDraftChange}
-                      onPaste={onPaste}
-                    />
-                    <button className="nx-btn-sm">
-                      Send <ArrowRightIcon size={13} />
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
-          </>
+          <ChannelFeed
+            hamburger={hamburger}
+            token={token}
+            myId={myId}
+            workspace={workspace}
+            channel={channel}
+            live={live}
+            members={members}
+            workspaceMembers={workspaceMembers}
+            pins={pins}
+            pinnedIds={pinnedIds}
+            isChannelAdmin={isChannelAdmin}
+            nameOf={nameOf}
+            showWorkspaceMembers={showWorkspaceMembers}
+            onCloseWorkspaceMembers={() => setShowWorkspaceMembers(false)}
+            onChangeWorkspaceRole={changeWorkspaceRole}
+            onRemoveWorkspaceMember={removeWorkspaceMember}
+            showChannelSettings={showChannelSettings}
+            onToggleChannelSettings={() => setShowChannelSettings((v) => !v)}
+            onUpdateChannelSettings={updateChannelSettings}
+            onCloseChannelSettings={() => setShowChannelSettings(false)}
+            showMembers={showMembers}
+            onToggleMembers={() => setShowMembers((v) => !v)}
+            onAddChannelMember={addChannelMember}
+            onChangeChannelMemberRole={changeChannelMemberRole}
+            onRemoveChannelMember={removeChannelMember}
+            onLeaveChannel={leaveCurrentChannel}
+            showPins={showPins}
+            onTogglePins={() => setShowPins((v) => !v)}
+            onUnpinById={unpinById}
+            onClosePins={() => setShowPins(false)}
+            msgSearch={msgSearch}
+            onMsgSearchChange={setMsgSearch}
+            notice={notice}
+            onClearNotice={() => setNotice("")}
+            messages={messages}
+            shownMessages={shownMessages}
+            mq={mq}
+            hasMoreMessages={hasMoreMessages}
+            loadingOlder={loadingOlder}
+            onLoadOlder={loadOlderMessages}
+            dragging={dragging}
+            onDragEnter={onDragEnter}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
+            bottomRef={bottomRef}
+            editingId={editingId}
+            editText={editText}
+            onEditTextChange={setEditText}
+            onStartEdit={startEdit}
+            onSaveEdit={saveEdit}
+            onCancelEdit={() => setEditingId(null)}
+            onRemoveMessage={removeMessage}
+            reactionPickerId={reactionPickerId}
+            onToggleReactionPicker={(id) =>
+              setReactionPickerId((cur) => (cur === id ? null : id))
+            }
+            onToggleReaction={toggleReaction}
+            onTogglePin={togglePin}
+            onDownloadFile={downloadFile}
+            typingIds={typingIds}
+            progress={progress}
+            draft={draft}
+            onDraftChange={onDraftChange}
+            onPaste={onPaste}
+            onPickFiles={pickFiles}
+            onSendMessage={sendMessage}
+          />
         )}
       </main>
     </div>

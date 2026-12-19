@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    cors_origins: str = "http://localhost:5173,https://nexus-1-i4ab.onrender.com"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 @lru_cache  # build once, then reuse
 def get_settings() -> Settings:

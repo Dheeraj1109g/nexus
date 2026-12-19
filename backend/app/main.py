@@ -35,7 +35,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "https://nexus-1-i4ab.onrender.com"],
+        allow_origins=get_settings().cors_origin_list,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
