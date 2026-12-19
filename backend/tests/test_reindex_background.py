@@ -69,9 +69,12 @@ async def test_reindex_builds_chunks(env):
 
 
 async def test_missing_document_is_quiet(env):
-    await reindex_in_background(uuid.uuid4())  # must not raise
+    before = await count_chunks(env)
+    missing_id = uuid.uuid4()
+    await reindex_in_background(missing_id)  # must not raise
 
-    assert await count_chunks(env) == 0
+    assert await count_chunks(missing_id) == 0
+    assert await count_chunks(env) == before
 
 
 async def test_embedding_failure_is_swallowed_and_keeps_old_chunks(env, monkeypatch):

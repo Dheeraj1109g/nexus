@@ -5,17 +5,39 @@ import {
   ChannelMembersBar,
   ChannelSettingsBar,
   PinnedMessagesBar,
-  WorkspaceSearchBar,
 } from "./components/ChannelBars";
 import ProjectBoard from "./components/ProjectBoard";
 import WorkspaceMembersPanel from "./components/WorkspaceMembersPanel";
 import AskAiPanel from "./components/AskAiPanel";
+import {
+  ArrowRightIcon,
+  BoardIcon,
+  HashIcon,
+  LockIcon,
+  MenuIcon,
+  NoteIcon,
+  PaperclipIcon,
+  PinIcon,
+  PlusIcon,
+  SettingsIcon,
+  SparkleIcon,
+  SunMoonIcon,
+  UsersIcon,
+} from "./components/Icons";
 
 const MAX_UPLOAD = 5 * 1024 * 1024;
+const MAX_CHANNEL_NAME = 24;
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🎉", "👀", "🚀"];
 
 const list = (d) => (Array.isArray(d) ? d : d?.items || []);
 const isImage = (name = "") => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name);
+const initials = (name = "") =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("") || "?";
 
 function userIdFromToken(token) {
   try {
@@ -58,21 +80,28 @@ function ImageThumb({ url, token, filename, onDownload, muted }) {
     };
   }, [url, token]);
 
-  if (failed) return <button style={linkReset} onClick={onDownload}>📎 {filename}</button>;
-  if (!src) return <div style={{ color: muted, fontSize: 18 }}>Loading image…</div>;
+  if (failed) {
+    return (
+      <button type="button" className="nx-link-btn" style={{ color: "inherit" }} onClick={onDownload}>
+        <PaperclipIcon size={14} /> {filename}
+      </button>
+    );
+  }
+  if (!src) return <div style={{ color: muted, fontSize: 13 }}>Loading image…</div>;
   return (
     <div style={{ display: "grid", gap: 6 }}>
       <img
         src={src}
         alt={filename}
         onClick={() => window.open(src, "_blank")}
-        style={{ maxWidth: 340, maxHeight: 300, borderRadius: 10, cursor: "zoom-in", display: "block" }}
+        style={{ maxWidth: 320, maxHeight: 280, borderRadius: 12, cursor: "zoom-in", display: "block" }}
       />
-      <button style={{ ...linkReset, fontSize: 16 }} onClick={onDownload}>⬇ {filename}</button>
+      <button type="button" className="nx-link-btn" style={{ color: "inherit", fontSize: 12.5 }} onClick={onDownload}>
+        <PaperclipIcon size={13} /> {filename}
+      </button>
     </div>
   );
 }
-const linkReset = { background: "transparent", border: 0, color: "inherit", cursor: "pointer", fontWeight: 600, padding: 0, textAlign: "left" };
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
@@ -86,6 +115,11 @@ export default function App() {
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [isMobile, setIsMobile] = useState(window.innerWidth < 800);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showAddWs, setShowAddWs] = useState(false);
+  const [showJoinWs, setShowJoinWs] = useState(false);
+  const [showAddCh, setShowAddCh] = useState(false);
+  const [showAddProj, setShowAddProj] = useState(false);
+  const [showAddNote, setShowAddNote] = useState(false);
 
   const [workspaces, setWorkspaces] = useState([]);
   const [workspace, setWorkspace] = useState(null);
@@ -115,10 +149,6 @@ export default function App() {
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reactionPickerId, setReactionPickerId] = useState(null);
-  const [wsSearchOpen, setWsSearchOpen] = useState(false);
-  const [wsSearchQuery, setWsSearchQuery] = useState("");
-  const [wsSearchResults, setWsSearchResults] = useState(null);
-  const [wsSearching, setWsSearching] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
   const [typingIds, setTypingIds] = useState([]);
@@ -151,11 +181,16 @@ export default function App() {
   const [tick, setTick] = useState(0);
   const [autosave, setAutosave] = useState(localStorage.getItem("autosave") !== "off");
   const [askOpen, setAskOpen] = useState(false);
+  const [askScope, setAskScope] = useState("workspace"); // workspace | global
   const [askQuestion, setAskQuestion] = useState("");
   const [askLoading, setAskLoading] = useState(false);
   const [askError, setAskError] = useState("");
-  const [askAnswer, setAskAnswer] = useState(null);
-  const [askSources, setAskSources] = useState([]);
+  const [askTurns, setAskTurns] = useState([]);
+  const [reindexing, setReindexing] = useState(false);
+  const [semanticQuery, setSemanticQuery] = useState("");
+  const [semanticResults, setSemanticResults] = useState(null);
+  const [semanticSearching, setSemanticSearching] = useState(false);
+  const [semanticError, setSemanticError] = useState("");
   const versionRef = useRef(0);
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
@@ -174,8 +209,10 @@ export default function App() {
     tokenRef.current = token;
   }, [token]);
 
-  const t = themes[theme];
-  const s = makeStyles(t, isMobile);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
   const myId = userIdFromToken(token);
 
   function toggleTheme() {
@@ -206,13 +243,13 @@ export default function App() {
     setPins([]);
     setShowPins(false);
     setShowChannelSettings(false);
-    setWsSearchOpen(false);
-    setWsSearchResults(null);
     setAskOpen(false);
     setAskQuestion("");
     setAskError("");
-    setAskAnswer(null);
-    setAskSources([]);
+    setAskTurns([]);
+    setSemanticQuery("");
+    setSemanticResults(null);
+    setSemanticError("");
     setDoc(null);
     setUnread({});
     setMembers([]);
@@ -367,13 +404,13 @@ export default function App() {
     setShowPins(false);
     setShowChannelSettings(false);
     setShowWorkspaceMembers(false);
-    setWsSearchOpen(false);
-    setWsSearchResults(null);
     setAskOpen(false);
     setAskQuestion("");
     setAskError("");
-    setAskAnswer(null);
-    setAskSources([]);
+    setAskTurns([]);
+    setSemanticQuery("");
+    setSemanticResults(null);
+    setSemanticError("");
     setInviteToken("");
     setDoc(null);
     setProject(null);
@@ -451,7 +488,9 @@ export default function App() {
     }
   }
 
-  async function openProject(p) {
+  async function openProject(p, widOverride) {
+    const wid = widOverride || workspace.id;
+    setAskOpen(false);
     setDoc(null);
     setChannel(null);
     setMessages([]);
@@ -460,7 +499,7 @@ export default function App() {
     setOpenTaskId(null);
     setComments([]);
     closeIfMobile();
-    loadTasks(workspace.id, p.id);
+    loadTasks(wid, p.id);
   }
 
   async function createProject(e) {
@@ -555,9 +594,55 @@ export default function App() {
     setConflict(false);
   }
 
-  async function askWorkspaceAI() {
-    if (!workspace || askLoading) return;
-    const question = askQuestion.trim();
+  async function reindexWorkspaceNotes(force = false) {
+    if (!workspace || reindexing) return;
+    setReindexing(true);
+    setAskError("");
+    setSemanticError("");
+    try {
+      await api(`${P.aiReindex(workspace.id)}?force=${force ? "true" : "false"}`, {
+        method: "POST",
+      });
+      setNotice("Workspace notes refreshed for search.");
+    } catch (err) {
+      const msg =
+        err.status === 502 ? "AI is unavailable, try again later" : err.message;
+      setAskError(msg);
+      setSemanticError(msg);
+    } finally {
+      setReindexing(false);
+    }
+  }
+
+  async function runSemanticSearch() {
+    if (!workspace || semanticSearching) return;
+    const q = semanticQuery.trim();
+    if (q.length < 2) {
+      setSemanticError("Search query must be at least 2 characters.");
+      return;
+    }
+    setSemanticSearching(true);
+    setSemanticError("");
+    try {
+      const data = await api(`${P.aiSearch(workspace.id)}?q=${encodeURIComponent(q)}&limit=8`);
+      setSemanticResults(Array.isArray(data?.results) ? data.results : []);
+    } catch (err) {
+      if (err.status === 502) {
+        setSemanticError("AI is unavailable, try again later");
+      } else if (err.status === 403 || err.status === 404) {
+        setSemanticError("You are not a member of this workspace.");
+      } else {
+        setSemanticError(err.message);
+      }
+    } finally {
+      setSemanticSearching(false);
+    }
+  }
+
+  async function askWorkspaceAI(overrideQuestion) {
+    if (askLoading) return;
+    const raw = typeof overrideQuestion === "string" ? overrideQuestion : askQuestion;
+    const question = raw.trim();
     if (!question) {
       setAskError("Please enter a question.");
       return;
@@ -566,15 +651,31 @@ export default function App() {
       setAskError("Question must be 1000 characters or fewer.");
       return;
     }
+    const useWorkspaceScope = Boolean(workspace && askScope === "workspace");
+    const history = askTurns.slice(-10).map((turn) => ({
+      role: turn.role,
+      text: String(turn.text || "").slice(0, 2000),
+    }));
     setAskLoading(true);
     setAskError("");
     try {
-      const data = await api(P.ask(workspace.id), {
+      const endpoint = useWorkspaceScope ? P.askAll(workspace.id) : P.askGlobal;
+      const data = await api(endpoint, {
         method: "POST",
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, history }),
       });
-      setAskAnswer(data?.answer ?? "");
-      setAskSources(Array.isArray(data?.sources) ? data.sources : []);
+      const stamp = Date.now();
+      setAskTurns((prev) => [
+        ...prev,
+        { id: `u-${stamp}`, role: "user", text: question, sources: [] },
+        {
+          id: `a-${stamp}`,
+          role: "assistant",
+          text: data?.answer ?? "",
+          sources: Array.isArray(data?.sources) ? data.sources : [],
+        },
+      ]);
+      if (typeof overrideQuestion !== "string") setAskQuestion("");
     } catch (err) {
       if (err.status === 502) {
         setAskError("AI is unavailable, try again later");
@@ -590,14 +691,42 @@ export default function App() {
     }
   }
 
-  async function openDoc(d) {
+  async function openAiSource(src) {
+    const wid = src.workspace_id || workspace?.id;
+    if (!wid) return;
+    const targetWs = workspaces.find((w) => w.id === wid);
+    if (targetWs && workspace?.id !== wid) {
+      await openWorkspace(targetWs);
+    }
+    const itemId = src.id || src.document_id;
+    if (src.kind === "workspace") {
+      setAskOpen(false);
+      return;
+    }
+    if (src.kind === "note") {
+      await openDoc({ id: itemId, title: src.title }, wid);
+      return;
+    }
+    if (src.kind === "project") {
+      try {
+        const projList = workspace?.id === wid ? projects : list(await api(P.projects(wid)));
+        const targetProj = projList.find((p) => p.id === itemId);
+        if (targetProj) await openProject(targetProj, wid);
+      } catch (err) {
+        setNotice(err.message);
+      }
+    }
+  }
+
+  async function openDoc(d, widOverride) {
+    const wid = widOverride || workspace.id;
+    setAskOpen(false);
     setChannel(null);
     setMessages([]);
     setProject(null);
     setShowWorkspaceMembers(false);
-    setWsSearchOpen(false);
     try {
-      const full = await api(P.doc(workspace.id, d.id));
+      const full = await api(P.doc(wid, d.id));
       setDoc(full);
       applyDoc(full);
       closeIfMobile();
@@ -711,11 +840,12 @@ export default function App() {
     }
   }
 
-  async function openChannel(c) {
+  async function openChannel(c, widOverride) {
+    const wid = widOverride || workspace.id;
+    setAskOpen(false);
     setDoc(null);
     setProject(null);
     setMsgSearch("");
-    setWsSearchOpen(false);
     setShowWorkspaceMembers(false);
     setShowMembers(false);
     setShowChannelSettings(false);
@@ -724,7 +854,7 @@ export default function App() {
     let activeChannel = c;
     if (!c.is_member) {
       try {
-        activeChannel = await api(`/api/v1/workspaces/${workspace.id}/channels/${c.id}/join`, { method: "POST" });
+        activeChannel = await api(`/api/v1/workspaces/${wid}/channels/${c.id}/join`, { method: "POST" });
         setChannels((prev) => prev.map((x) => (x.id === c.id ? { ...x, ...activeChannel } : x)));
       } catch (err) {
         setNotice(err.message);
@@ -737,11 +867,11 @@ export default function App() {
     closeIfMobile();
     setTypingIds([]);
     setEditingId(null);
-    loadMembers(workspace.id, c.id);
-    loadPins(workspace.id, c.id);
-    markRead(workspace.id, c.id);
+    loadMembers(wid, c.id);
+    loadPins(wid, c.id);
+    markRead(wid, c.id);
     try {
-      const data = list(await api(`${P.messages(workspace.id, c.id)}?limit=50`));
+      const data = list(await api(`${P.messages(wid, c.id)}?limit=50`));
       // Show oldest first, whichever order the server returns
       setMessages([...data].sort((a, b) => new Date(a.created_at) - new Date(b.created_at)));
       setHasMoreMessages(data.length === 50);
@@ -895,33 +1025,6 @@ export default function App() {
       setReactionPickerId(null);
     } catch (err) {
       setNotice(err.message);
-    }
-  }
-
-  async function runWorkspaceSearch() {
-    const q = wsSearchQuery.trim();
-    if (q.length < 2) {
-      setNotice("Enter at least 2 characters to search the workspace.");
-      return;
-    }
-    setWsSearching(true);
-    try {
-      const rows = list(
-        await api(`${P.search(workspace.id)}?q=${encodeURIComponent(q)}&limit=50`)
-      );
-      setWsSearchResults(rows);
-    } catch (err) {
-      setNotice(err.message);
-    } finally {
-      setWsSearching(false);
-    }
-  }
-
-  function jumpToChannelById(cid) {
-    const target = channels.find((c) => c.id === cid);
-    if (target) {
-      setWsSearchOpen(false);
-      openChannel(target);
     }
   }
 
@@ -1383,33 +1486,91 @@ export default function App() {
   // ---- Screens -------------------------------------------------------------
   if (!token) {
     return (
-      <div style={s.center}>
-        <form onSubmit={submitAuth} style={s.loginCard}>
-          <h2 style={{ margin: 0 }}>{view === "login" ? "Log in to Nexus" : "Create your account"}</h2>
-          {view === "register" && (
-            <input style={s.input} placeholder="Your name" value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)} required />
-          )}
-          <input style={s.input} type="email" placeholder="Email" value={email}
-            onChange={(e) => setEmail(e.target.value)} required />
-          <input style={s.input} type="password" placeholder="Password" value={password}
-            onChange={(e) => setPassword(e.target.value)} required />
-          {authError && <p style={s.error}>{authError}</p>}
-          <button style={s.authBtn}>{view === "login" ? "Log in" : "Create account"}</button>
-          <button type="button" style={s.link}
-            onClick={() => { setView(view === "login" ? "register" : "login"); setAuthError(""); }}>
-            {view === "login" ? "Create an account" : "I already have an account"}
-          </button>
-          <div style={s.googleWrap}>
-            <GoogleButton
-              api={API}
-              onSuccess={loginWithToken}
+      <div className="nx-auth-wrap">
+        <div className="nx-bezel-shell nx-animate-in">
+          <form onSubmit={submitAuth} className="nx-auth-card">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span className="nx-brand-badge">
+                <span className="nx-brand-mark">
+                  <SparkleIcon size={16} />
+                </span>
+                Nexus
+              </span>
+              <button type="button" className="nx-pill-btn" onClick={toggleTheme}>
+                <SunMoonIcon dark={theme === "dark"} size={14} />
+                {theme === "light" ? "Dark" : "Light"}
+              </button>
+            </div>
+            <div>
+              <h2 style={{ margin: "4px 0 4px", fontSize: 22, letterSpacing: "-0.02em" }}>
+                {view === "login" ? "Welcome back" : "Create your account"}
+              </h2>
+              <p style={{ margin: 0, fontSize: 13.5, color: "var(--muted)" }}>
+                {view === "login"
+                  ? "Sign in to your workspaces, tasks, and notes."
+                  : "Get started with your team in seconds."}
+              </p>
+            </div>
+            {view === "register" && (
+              <input
+                className="nx-input"
+                placeholder="Full name"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                required
+              />
+            )}
+            <input
+              className="nx-input"
+              type="email"
+              placeholder="Email address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
             />
-          </div>
-          <button type="button" style={s.link} onClick={toggleTheme}>
-            {theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}
-          </button>
-        </form>
+            <input
+              className="nx-input"
+              type="password"
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            {authError && (
+              <div
+                style={{
+                  background: "var(--danger-soft)",
+                  color: "var(--danger)",
+                  padding: "8px 12px",
+                  borderRadius: 10,
+                  fontSize: 13,
+                  fontWeight: 500,
+                }}
+              >
+                {authError}
+              </div>
+            )}
+            <button className="nx-btn" style={{ width: "100%", padding: "11px 18px" }}>
+              {view === "login" ? "Log in" : "Create account"}
+              <ArrowRightIcon size={15} />
+            </button>
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <GoogleButton api={API} onSuccess={loginWithToken} />
+            </div>
+            <div style={{ textAlign: "center", fontSize: 13, color: "var(--muted)" }}>
+              <button
+                type="button"
+                className="nx-link-btn"
+                onClick={() => {
+                  setView(view === "login" ? "register" : "login");
+                  setAuthError("");
+                }}
+              >
+                {view === "login" ? "Need an account? Sign up" : "Already have an account? Log in"}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     );
   }
@@ -1433,183 +1594,443 @@ export default function App() {
   const isChannelAdmin = members.some((m) => m.id === myId && m.role === "admin");
   const pinnedIds = new Set(pins.map((p) => p.id));
   const hamburger = isMobile && (
-    <button type="button" style={s.link} onClick={() => setSidebarOpen(true)}>☰</button>
+    <button type="button" className="nx-icon-btn" onClick={() => setSidebarOpen(true)} aria-label="Menu">
+      <MenuIcon size={18} />
+    </button>
   );
 
   return (
-    <div style={s.app}>
-      {isMobile && sidebarOpen && <div style={s.backdrop} onClick={() => setSidebarOpen(false)} />}
+    <div className="nx-shell">
+      {isMobile && sidebarOpen && <div className="nx-backdrop" onClick={() => setSidebarOpen(false)} />}
 
       {(!isMobile || sidebarOpen) && (
-        <aside style={s.sidebar}>
-          <div style={s.sideHead}>
-            <strong>Nexus</strong>
-            <button style={{ ...s.link, color: t.sideMuted }} onClick={() => logout()}>Log out</button>
+        <aside className={`nx-sidebar ${isMobile ? "nx-sidebar-mobile" : ""}`}>
+          <div className="nx-side-top">
+            <span className="nx-brand-badge" style={{ color: "var(--side-text)" }}>
+              <span className="nx-brand-mark" style={{ width: 26, height: 26, borderRadius: 8 }}>
+                <SparkleIcon size={14} />
+              </span>
+              Nexus
+            </span>
+            <button
+              type="button"
+              className="nx-link-btn"
+              style={{ color: "var(--side-muted)", fontSize: 12.5 }}
+              onClick={() => logout()}
+            >
+              Log out
+            </button>
           </div>
-          {me && <p style={s.me}>Signed in as {me.display_name}</p>}
 
-          <p style={s.label}>Workspaces</p>
+          {me && (
+            <div className="nx-user-pill">
+              <span className="nx-avatar">{initials(me.display_name)}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {me.display_name}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className={`nx-ai-cta ${askOpen ? "is-active" : ""}`}
+            onClick={() => {
+              setDoc(null);
+              setProject(null);
+              setChannel(null);
+              setShowWorkspaceMembers(false);
+              setAskOpen(true);
+              closeIfMobile();
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <SparkleIcon size={15} /> Ask AI
+            </span>
+            <ArrowRightIcon size={13} />
+          </button>
+
+          <div className="nx-sec-head">
+            <span>Workspaces</span>
+            <div style={{ display: "inline-flex", gap: 2 }}>
+              <button
+                type="button"
+                className="nx-icon-btn"
+                title="Join with invite token"
+                onClick={() => { setShowJoinWs((v) => !v); setShowAddWs(false); }}
+                style={{ fontSize: 11, width: "auto", padding: "0 6px" }}
+              >
+                Join
+              </button>
+              <button
+                type="button"
+                className="nx-icon-btn"
+                title="Create workspace"
+                onClick={() => { setShowAddWs((v) => !v); setShowJoinWs(false); }}
+              >
+                <PlusIcon size={14} />
+              </button>
+            </div>
+          </div>
+
+          {showAddWs && (
+            <form
+              onSubmit={(e) => { createWorkspace(e); setShowAddWs(false); }}
+              className="nx-side-form"
+            >
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="nx-side-input"
+                  placeholder="Workspace name"
+                  value={newWorkspace}
+                  onChange={(e) => setNewWorkspace(e.target.value)}
+                  autoFocus
+                />
+                <button className="nx-btn-sm">Add</button>
+              </div>
+            </form>
+          )}
+          {showJoinWs && (
+            <form
+              onSubmit={(e) => { joinWorkspace(e); setShowJoinWs(false); }}
+              className="nx-side-form"
+            >
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="nx-side-input"
+                  placeholder="Invite token"
+                  value={joinToken}
+                  onChange={(e) => setJoinToken(e.target.value)}
+                  autoFocus
+                />
+                <button className="nx-btn-sm">Join</button>
+              </div>
+            </form>
+          )}
+
           {workspaces.map((w) => (
-            <button key={w.id} style={{ ...s.item, ...(workspace?.id === w.id ? s.active : {}) }}
-              onClick={() => openWorkspace(w)}>{w.name}</button>
+            <button
+              key={w.id}
+              className={`nx-nav-item ${!askOpen && workspace?.id === w.id ? "is-active" : ""}`}
+              onClick={() => openWorkspace(w)}
+            >
+              <span className="nx-nav-label">{w.name}</span>
+            </button>
           ))}
-          <form onSubmit={createWorkspace} style={s.row}>
-            <input style={s.small} placeholder="New workspace" value={newWorkspace}
-              onChange={(e) => setNewWorkspace(e.target.value)} />
-            <button style={s.smallBtn}>Add</button>
-          </form>
-          <form onSubmit={joinWorkspace} style={s.row}>
-            <input style={s.small} placeholder="Invite token" value={joinToken}
-              onChange={(e) => setJoinToken(e.target.value)} />
-            <button style={s.smallBtn}>Join</button>
-          </form>
 
           {workspace && (
             <>
-              <input style={{ ...s.small, flex: "none", marginTop: 14 }} placeholder="Filter channels and notes"
-                value={filter} onChange={(e) => setFilter(e.target.value)} />
+              <input
+                className="nx-side-input"
+                style={{ marginTop: 8 }}
+                placeholder="Filter channels, projects, notes…"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
 
-              <p style={s.label}>Channels</p>
+              <div className="nx-sec-head">
+                <span>Channels</span>
+                <button
+                  type="button"
+                  className="nx-icon-btn"
+                  title="New channel"
+                  onClick={() => setShowAddCh((v) => !v)}
+                >
+                  <PlusIcon size={14} />
+                </button>
+              </div>
+              {showAddCh && (
+                <form
+                  onSubmit={(e) => { createChannel(e); setShowAddCh(false); }}
+                  className="nx-side-form"
+                >
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="nx-side-input"
+                      placeholder="channel-name (max 24)"
+                      maxLength={MAX_CHANNEL_NAME}
+                      value={newChannel}
+                      onChange={(e) =>
+                        setNewChannel(
+                          e.target.value
+                            .toLowerCase()
+                            .replace(/\s+/g, "-")
+                            .replace(/[^a-z0-9-]/g, "")
+                            .slice(0, MAX_CHANNEL_NAME)
+                        )
+                      }
+                      autoFocus
+                    />
+                    <button className="nx-btn-sm">Add</button>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "var(--side-muted)" }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+                      <input type="checkbox" checked={newChannelPrivate} onChange={(e) => setNewChannelPrivate(e.target.checked)} />
+                      Private channel
+                    </label>
+                    <span>{newChannel.length}/{MAX_CHANNEL_NAME}</span>
+                  </div>
+                </form>
+              )}
               {shownChannels.map((c) => (
-                <button key={c.id} style={{ ...s.item, ...(channel?.id === c.id ? s.active : {}) }}
-                  onClick={() => openChannel(c)}>
-                  {c.is_private ? "🔒 " : "# "}{c.name}
-                  {unread[c.id] > 0 && channel?.id !== c.id && <span style={s.badge}>{unread[c.id]}</span>}
+                <button
+                  key={c.id}
+                  className={`nx-nav-item ${channel?.id === c.id ? "is-active" : ""}`}
+                  onClick={() => openChannel(c)}
+                >
+                  <span className="nx-nav-label">
+                    {c.is_private ? <LockIcon size={14} /> : <HashIcon size={14} />}
+                    {c.name}
+                  </span>
+                  {unread[c.id] > 0 && channel?.id !== c.id && (
+                    <span className="nx-badge">{unread[c.id]}</span>
+                  )}
                 </button>
               ))}
-              <form onSubmit={createChannel} style={{ display: "grid", gap: 6, marginTop: 5 }}>
-                <div style={{ ...s.row, marginTop: 0 }}>
-                  <input style={s.small} placeholder="new-channel" value={newChannel}
-                    onChange={(e) =>
-                      setNewChannel(e.target.value.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 50))
-                    } />
-                  <button style={s.smallBtn}>Add</button>
-                </div>
-                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 16, color: t.sideMuted, paddingLeft: 4, cursor: "pointer" }}>
-                  <input type="checkbox" checked={newChannelPrivate} onChange={(e) => setNewChannelPrivate(e.target.checked)} />
-                  Private channel
-                </label>
-              </form>
 
-              <p style={s.label}>Projects</p>
+              <div className="nx-sec-head">
+                <span>Projects</span>
+                <button
+                  type="button"
+                  className="nx-icon-btn"
+                  title="New project"
+                  onClick={() => setShowAddProj((v) => !v)}
+                >
+                  <PlusIcon size={14} />
+                </button>
+              </div>
+              {showAddProj && (
+                <form
+                  onSubmit={(e) => { createProject(e); setShowAddProj(false); }}
+                  className="nx-side-form"
+                >
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="nx-side-input"
+                      placeholder="Project name"
+                      value={newProject}
+                      onChange={(e) => setNewProject(e.target.value)}
+                      autoFocus
+                    />
+                    <button className="nx-btn-sm">Add</button>
+                  </div>
+                </form>
+              )}
               {shownProjects.map((p) => (
-                <button key={p.id} style={{ ...s.item, ...(project?.id === p.id ? s.active : {}) }}
-                  onClick={() => openProject(p)}>▦ {p.name}</button>
+                <button
+                  key={p.id}
+                  className={`nx-nav-item ${project?.id === p.id ? "is-active" : ""}`}
+                  onClick={() => openProject(p)}
+                >
+                  <span className="nx-nav-label">
+                    <BoardIcon size={14} /> {p.name}
+                  </span>
+                </button>
               ))}
-              <form onSubmit={createProject} style={s.row}>
-                <input style={s.small} placeholder="New project" value={newProject}
-                  onChange={(e) => setNewProject(e.target.value)} />
-                <button style={s.smallBtn}>Add</button>
-              </form>
 
-              <p style={s.label}>Notes</p>
+              <div className="nx-sec-head">
+                <span>Notes</span>
+                <button
+                  type="button"
+                  className="nx-icon-btn"
+                  title="New note"
+                  onClick={() => setShowAddNote((v) => !v)}
+                >
+                  <PlusIcon size={14} />
+                </button>
+              </div>
+              {showAddNote && (
+                <form
+                  onSubmit={(e) => { createDoc(e); setShowAddNote(false); }}
+                  className="nx-side-form"
+                >
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="nx-side-input"
+                      placeholder="Note title"
+                      value={newDoc}
+                      onChange={(e) => setNewDoc(e.target.value)}
+                      autoFocus
+                    />
+                    <button className="nx-btn-sm">Add</button>
+                  </div>
+                </form>
+              )}
               {shownDocs.map((d) => (
-                <button key={d.id} style={{ ...s.item, ...(doc?.id === d.id ? s.active : {}) }}
-                  onClick={() => openDoc(d)}>{d.title}</button>
+                <button
+                  key={d.id}
+                  className={`nx-nav-item ${doc?.id === d.id ? "is-active" : ""}`}
+                  onClick={() => openDoc(d)}
+                >
+                  <span className="nx-nav-label">
+                    <NoteIcon size={14} /> {d.title}
+                  </span>
+                </button>
               ))}
-              <form onSubmit={createDoc} style={s.row}>
-                <input style={s.small} placeholder="New note" value={newDoc}
-                  onChange={(e) => setNewDoc(e.target.value)} />
-                <button style={s.smallBtn}>Add</button>
-              </form>
-              <button style={s.item} onClick={() => {
-                setChannel(null);
-                setProject(null);
-                setShowWorkspaceMembers(false);
-                setWsSearchOpen(false);
-                setAskOpen((v) => !v);
-                closeIfMobile();
-              }}>
-                ✨ Ask AI
-              </button>
 
-              <button style={s.item} onClick={() => {
-                setDoc(null);
-                setProject(null);
-                setShowWorkspaceMembers((v) => !v);
-                closeIfMobile();
-              }}>
-                👥 Workspace members ({workspaceMembers.length})
+              <div className="nx-sec-head">
+                <span>Team</span>
+              </div>
+              <button
+                className={`nx-nav-item ${showWorkspaceMembers ? "is-active" : ""}`}
+                onClick={() => {
+                  setAskOpen(false);
+                  setDoc(null);
+                  setProject(null);
+                  setShowWorkspaceMembers((v) => !v);
+                  closeIfMobile();
+                }}
+              >
+                <span className="nx-nav-label">
+                  <UsersIcon size={14} /> Members ({workspaceMembers.length})
+                </span>
               </button>
-              <button style={s.item} onClick={createInvite}>Create invite</button>
+              <button className="nx-nav-item" onClick={createInvite}>
+                <span className="nx-nav-label">
+                  <PlusIcon size={14} /> Create invite
+                </span>
+              </button>
               {inviteToken && (
-                <div style={{ padding: "0 8px", display: "grid", gap: 6 }}>
-                  <small style={{ color: t.sideMuted }}>Send this token. It expires soon and shows only once:</small>
-                  <div style={s.row}>
-                    <input style={s.small} readOnly value={inviteToken} onFocus={(e) => e.target.select()} />
-                    <button type="button" style={s.smallBtn} onClick={copyInvite}>Copy</button>
+                <div className="nx-side-form">
+                  <small style={{ color: "var(--side-muted)", fontSize: 11.5 }}>
+                    Expires soon · shown once:
+                  </small>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="nx-side-input"
+                      style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }}
+                      readOnly
+                      value={inviteToken}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <button type="button" className="nx-btn-sm" onClick={copyInvite}>Copy</button>
                   </div>
                 </div>
               )}
             </>
           )}
 
-          <div style={{ marginTop: "auto", paddingTop: 20, display: "grid", gap: 4 }}>
-            <button style={s.item} onClick={toggleTheme}>
-              {theme === "light" ? "🌙 Dark mode" : "☀️ Light mode"}
+          <div className="nx-side-footer">
+            <button className="nx-nav-item" onClick={toggleTheme}>
+              <span className="nx-nav-label">
+                <SunMoonIcon dark={theme === "dark"} size={14} />
+                {theme === "light" ? "Dark mode" : "Light mode"}
+              </span>
             </button>
             {notifPerm === "default" && (
-              <button style={s.item} onClick={enableNotifications}>🔔 Enable notifications</button>
+              <button className="nx-nav-item" onClick={enableNotifications}>
+                <span className="nx-nav-label">Enable notifications</span>
+              </button>
             )}
           </div>
         </aside>
       )}
 
-      <main style={s.main}>
-        {doc ? (
+      <main className="nx-main">
+        {askOpen ? (
+          <AskAiPanel
+            hamburger={hamburger}
+            workspace={workspace}
+            scope={askScope}
+            onScopeChange={setAskScope}
+            question={askQuestion}
+            turns={askTurns}
+            loading={askLoading}
+            error={askError}
+            reindexing={reindexing}
+            semanticQuery={semanticQuery}
+            semanticResults={semanticResults}
+            semanticSearching={semanticSearching}
+            semanticError={semanticError}
+            notice={notice}
+            onClearNotice={() => setNotice("")}
+            onQuestionChange={setAskQuestion}
+            onAsk={askWorkspaceAI}
+            onClearTurns={() => {
+              setAskTurns([]);
+              setAskError("");
+            }}
+            onReindex={reindexWorkspaceNotes}
+            onSemanticQueryChange={setSemanticQuery}
+            onSemanticSearch={runSemanticSearch}
+            onOpenSource={openAiSource}
+          />
+        ) : doc ? (
           <>
-            <header style={s.header}>
-              <span style={s.headLeft}>
+            <header className="nx-header">
+              <span className="nx-head-left">
                 {hamburger}
-                <input style={s.docTitle} value={docTitle}
+                <NoteIcon size={17} />
+                <input
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    border: 0,
+                    outline: "none",
+                    background: "transparent",
+                    color: "var(--text)",
+                    fontSize: 16,
+                    fontWeight: 700,
+                  }}
+                  value={docTitle}
                   onChange={(e) => {
                     setDocTitle(e.target.value);
                     draftRef.current.title = e.target.value;
                     dirtyRef.current = true;
                     setDirty(true);
-                  }} />
+                  }}
+                />
               </span>
-              <span style={s.headRight}>
-                <span style={{ color: docLive ? "#1b8a5a" : "#b7791f", fontWeight: 600, fontSize: 16 }}>
-                  {docLive ? "● Live" : "Connecting…"}
+              <span className="nx-head-right">
+                <span className="nx-status-pill">
+                  <span
+                    className="nx-dot"
+                    style={{ background: docLive ? "#1b8a5a" : "#e59a2e" }}
+                  />
+                  {docLive ? "Live" : "Connecting…"}
                 </span>
-                <span style={{ color: t.muted, fontSize: 16 }}>{words} words</span>
-                <span style={{ color: t.muted, fontSize: 16 }}>
+                <span className="nx-status-pill">{words} words</span>
+                <span className="nx-status-pill">
                   {saving ? "Saving…" : dirty ? "Unsaved" : "Saved"}
                 </span>
-                <label style={{ ...s.link, display: "flex", gap: 6, alignItems: "center" }}>
+                <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5, color: "var(--muted)", cursor: "pointer" }}>
                   <input type="checkbox" checked={autosave} onChange={(e) => toggleAutosave(e.target.checked)} />
                   Autosave
                 </label>
-                {conflict && <button style={s.link} onClick={loadLatest}>Load latest</button>}
-                <button type="button" style={s.link} onClick={() => setAskOpen((v) => !v)}>✨ Ask AI</button>
-                <button style={s.button} onClick={saveDoc}>Save</button>
-                <button style={s.link} onClick={deleteDoc}>Delete</button>
+                {conflict && (
+                  <button type="button" className="nx-pill-btn" onClick={loadLatest}>Load latest</button>
+                )}
+                <button type="button" className="nx-btn-sm" onClick={saveDoc}>Save</button>
+                <button
+                  type="button"
+                  className="nx-pill-btn"
+                  style={{ color: "var(--danger)" }}
+                  onClick={deleteDoc}
+                >
+                  Delete
+                </button>
               </span>
             </header>
-            {askOpen && (
-              <AskAiPanel
-                question={askQuestion}
-                loading={askLoading}
-                error={askError}
-                answer={askAnswer}
-                sources={askSources}
-                onQuestionChange={setAskQuestion}
-                onAsk={askWorkspaceAI}
-                onOpenSource={(src) => openDoc({ id: src.document_id, title: src.title })}
-                onClose={() => setAskOpen(false)}
-                s={s}
-                t={t}
-              />
+            {notice && (
+              <div className="nx-notice" onClick={() => setNotice("")}>
+                <span>{notice}</span>
+                <small>Dismiss</small>
+              </div>
             )}
-            {notice && <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>}
-            <textarea style={s.editor} value={docContent} placeholder="Start writing…"
-              onChange={(e) => {
-                setDocContent(e.target.value);
-                draftRef.current.content = e.target.value;
-                dirtyRef.current = true;
-                setDirty(true);
-              }} />
+            <div className="nx-editor-wrap">
+              <div className="nx-editor-page nx-animate-in">
+                <textarea
+                  className="nx-note-textarea"
+                  value={docContent}
+                  placeholder="Start writing your note…"
+                  onChange={(e) => {
+                    setDocContent(e.target.value);
+                    draftRef.current.content = e.target.value;
+                    dirtyRef.current = true;
+                    setDirty(true);
+                  }}
+                />
+              </div>
+            </div>
           </>
         ) : project ? (
           <ProjectBoard
@@ -1632,47 +2053,65 @@ export default function App() {
             onToggleComments={toggleComments}
             onAddComment={addComment}
             onFilterTasks={(filters) => loadTasks(workspace.id, project.id, filters)}
-            s={s}
-            t={t}
           />
         ) : (
           <>
-            <header style={s.header}>
-              <span style={s.headLeft}>
+            <header className="nx-header">
+              <span className="nx-head-left">
                 {hamburger}
                 <span style={{ display: "grid", minWidth: 0 }}>
-                  <strong>
-                    {channel ? `${channel.is_private ? "🔒" : "#"} ${channel.name}` : workspace ? workspace.name : "Nexus"}
-                  </strong>
-                  {channel?.topic && <small style={s.topicSub}>{channel.topic}</small>}
+                  <span className="nx-head-title" title={channel ? channel.name : undefined}>
+                    {channel ? (
+                      <>
+                        {channel.is_private ? <LockIcon size={16} /> : <HashIcon size={16} />}
+                        <span className="nx-truncate">{channel.name}</span>
+                      </>
+                    ) : workspace ? (
+                      <span className="nx-truncate">{workspace.name}</span>
+                    ) : (
+                      "Nexus"
+                    )}
+                  </span>
+                  {channel?.topic && <small className="nx-head-sub">{channel.topic}</small>}
                 </span>
               </span>
-              <span style={s.headRight}>
-                {workspace && (
-                  <>
-                    <button type="button" style={s.link} onClick={() => setAskOpen((v) => !v)}>
-                      ✨ Ask AI
-                    </button>
-                    <button type="button" style={s.link} onClick={() => setWsSearchOpen((v) => !v)}>
-                      🔍 Search
-                    </button>
-                  </>
-                )}
+              <span className="nx-head-right">
                 {channel && (
                   <>
-                    <button type="button" style={s.link} onClick={() => setShowPins((v) => !v)}>
-                      📌 {pins.length}
+                    <button
+                      type="button"
+                      className={`nx-pill-btn ${showPins ? "is-active" : ""}`}
+                      onClick={() => setShowPins((v) => !v)}
+                    >
+                      <PinIcon size={13} /> {pins.length}
                     </button>
-                    <button type="button" style={s.link} onClick={() => setShowMembers((v) => !v)}>
-                      👥 {members.length}
+                    <button
+                      type="button"
+                      className={`nx-pill-btn ${showMembers ? "is-active" : ""}`}
+                      onClick={() => setShowMembers((v) => !v)}
+                    >
+                      <UsersIcon size={13} /> {members.length}
                     </button>
-                    <button type="button" style={s.link} onClick={() => setShowChannelSettings((v) => !v)}>
-                      ⚙
+                    <button
+                      type="button"
+                      className={`nx-pill-btn ${showChannelSettings ? "is-active" : ""}`}
+                      onClick={() => setShowChannelSettings((v) => !v)}
+                    >
+                      <SettingsIcon size={13} />
                     </button>
-                    <input style={s.search} placeholder="Filter loaded" value={msgSearch}
-                      onChange={(e) => setMsgSearch(e.target.value)} />
-                    <span style={{ color: live ? "#1b8a5a" : "#b7791f", fontWeight: 600 }}>
-                      {live ? "● Live" : "Connecting…"}
+                    <input
+                      className="nx-input-sm"
+                      style={{ width: 170 }}
+                      placeholder="Filter loaded"
+                      value={msgSearch}
+                      onChange={(e) => setMsgSearch(e.target.value)}
+                    />
+                    <span className="nx-status-pill">
+                      <span
+                        className="nx-dot"
+                        style={{ background: live ? "#1b8a5a" : "#e59a2e" }}
+                      />
+                      {live ? "Live" : "Connecting…"}
                     </span>
                   </>
                 )}
@@ -1687,42 +2126,6 @@ export default function App() {
                 onChangeRole={changeWorkspaceRole}
                 onRemoveMember={removeWorkspaceMember}
                 onClose={() => setShowWorkspaceMembers(false)}
-                s={s}
-                t={t}
-              />
-            )}
-
-            {workspace && wsSearchOpen && (
-              <WorkspaceSearchBar
-                query={wsSearchQuery}
-                results={wsSearchResults}
-                searching={wsSearching}
-                channels={channels}
-                nameOf={nameOf}
-                timeOf={timeOf}
-                dayOf={dayOf}
-                onQueryChange={setWsSearchQuery}
-                onSearch={runWorkspaceSearch}
-                onSelectChannel={jumpToChannelById}
-                onClose={() => setWsSearchOpen(false)}
-                s={s}
-                t={t}
-              />
-            )}
-
-            {workspace && askOpen && (
-              <AskAiPanel
-                question={askQuestion}
-                loading={askLoading}
-                error={askError}
-                answer={askAnswer}
-                sources={askSources}
-                onQuestionChange={setAskQuestion}
-                onAsk={askWorkspaceAI}
-                onOpenSource={(src) => openDoc({ id: src.document_id, title: src.title })}
-                onClose={() => setAskOpen(false)}
-                s={s}
-                t={t}
               />
             )}
 
@@ -1733,8 +2136,6 @@ export default function App() {
                 isChannelAdmin={isChannelAdmin}
                 onSave={updateChannelSettings}
                 onClose={() => setShowChannelSettings(false)}
-                s={s}
-                t={t}
               />
             )}
 
@@ -1749,8 +2150,6 @@ export default function App() {
                 onChangeRole={changeChannelMemberRole}
                 onRemoveMember={removeChannelMember}
                 onLeaveChannel={leaveCurrentChannel}
-                s={s}
-                t={t}
               />
             )}
 
@@ -1762,47 +2161,71 @@ export default function App() {
                 timeOf={timeOf}
                 onUnpin={unpinById}
                 onClose={() => setShowPins(false)}
-                s={s}
-                t={t}
               />
             )}
 
             {notice && (
-              <div style={s.notice} onClick={() => setNotice("")}>{notice}</div>
+              <div className="nx-notice" onClick={() => setNotice("")}>
+                <span>{notice}</span>
+                <small>Dismiss</small>
+              </div>
             )}
 
-            <div style={s.messagesWrap}
-              onDragEnter={onDragEnter} onDragOver={(e) => channel && e.preventDefault()}
-              onDragLeave={onDragLeave} onDrop={onDrop}>
-              <div style={s.messages}>
-                {!channel && <p style={s.empty}>Pick a workspace, then a channel or project.</p>}
+            <div
+              className="nx-feed-wrap"
+              onDragEnter={onDragEnter}
+              onDragOver={(e) => channel && e.preventDefault()}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
+            >
+              <div className="nx-feed">
+                {!channel && (
+                  <div className="nx-empty-state nx-animate-in">
+                    <div className="nx-brand-mark" style={{ width: 44, height: 44, borderRadius: 14 }}>
+                      <HashIcon size={20} />
+                    </div>
+                    <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
+                      {workspace ? `Welcome to ${workspace.name}` : "Select or create a workspace"}
+                    </div>
+                    <div style={{ fontSize: 13.5 }}>
+                      Pick a channel, project board, or note from the sidebar—or open Ask AI to search across your work.
+                    </div>
+                  </div>
+                )}
+
                 {channel && hasMoreMessages && !mq && (
                   <button
                     type="button"
-                    style={s.loadMoreBtn}
+                    className="nx-pill-btn"
+                    style={{ alignSelf: "center" }}
                     disabled={loadingOlder}
                     onClick={loadOlderMessages}
                   >
                     {loadingOlder ? "Loading older messages…" : "Load older messages"}
                   </button>
                 )}
+
                 {channel && messages.length > 0 && shownMessages.length === 0 && (
-                  <p style={s.empty}>No messages match your search.</p>
+                  <div className="nx-empty-state">No messages match your filter.</div>
                 )}
+
                 {shownMessages.map((m, i) => {
                   const own = m.user_id === myId;
                   const showDay = i === 0 || dayOf(shownMessages[i - 1].created_at) !== dayOf(m.created_at);
                   const isPinned = pinnedIds.has(m.id);
                   const reactionsList = m.reactions || [];
+                  const senderLabel = own
+                    ? "You"
+                    : m.user_name || nameOf(m.user_id) || m.user_email || String(m.user_id || "").slice(0, 6);
                   return (
                     <Fragment key={m.id}>
-                      {showDay && dayOf(m.created_at) && <div style={s.daySep}>{dayOf(m.created_at)}</div>}
-                      <div style={{ ...s.message, ...(own ? s.ownMessage : {}) }}>
-                        <small style={{ ...s.sender, ...(own ? { color: "#cfe7e1" } : {}) }}>
-                          {own ? "You" : m.user_name || nameOf(m.user_id) || m.user_email || String(m.user_id || "").slice(0, 6)}
-                          {timeOf(m.created_at) && ` · ${timeOf(m.created_at)}`}
-                          {isPinned && " · 📌 Pinned"}
-                        </small>
+                      {showDay && dayOf(m.created_at) && <div className="nx-day-sep">{dayOf(m.created_at)}</div>}
+                      <div className={`nx-msg-row ${own ? "is-own" : ""}`}>
+                        <div className="nx-msg-meta">
+                          <span>{senderLabel}</span>
+                          {timeOf(m.created_at) && <span>· {timeOf(m.created_at)}</span>}
+                          {isPinned && <span>· Pinned</span>}
+                        </div>
                         {m.file ? (
                           isImage(m.file.filename) ? (
                             <ImageThumb
@@ -1810,35 +2233,56 @@ export default function App() {
                               token={token}
                               filename={m.file.filename}
                               onDownload={() => downloadFile(m)}
-                              muted={own ? "#cfe7e1" : t.muted}
+                              muted={own ? "rgba(255,255,255,0.78)" : "var(--muted)"}
                             />
                           ) : (
-                            <button style={{ ...s.link, color: own ? t.ownText : t.link }} onClick={() => downloadFile(m)}>
-                              📎 {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
+                            <button
+                              type="button"
+                              className="nx-link-btn"
+                              style={{ color: own ? "#ffffff" : "var(--accent)" }}
+                              onClick={() => downloadFile(m)}
+                            >
+                              <PaperclipIcon size={14} /> {m.file.filename} ({Math.ceil(m.file.size / 1024)} KB)
                             </button>
                           )
                         ) : editingId === m.id ? (
-                          <form onSubmit={(e) => { e.preventDefault(); saveEdit(m); }} style={s.row}>
-                            <input style={s.small} value={editText} autoFocus
-                              onChange={(e) => setEditText(e.target.value)} />
-                            <button style={s.smallBtn}>Save</button>
-                            <button type="button" style={{ ...s.link, color: own ? t.ownText : t.link }}
-                              onClick={() => setEditingId(null)}>Cancel</button>
+                          <form
+                            onSubmit={(e) => { e.preventDefault(); saveEdit(m); }}
+                            style={{ display: "flex", gap: 6, alignItems: "center" }}
+                          >
+                            <input
+                              className="nx-input-sm"
+                              style={{ flex: 1 }}
+                              value={editText}
+                              autoFocus
+                              onChange={(e) => setEditText(e.target.value)}
+                            />
+                            <button className="nx-btn-sm">Save</button>
+                            <button
+                              type="button"
+                              className="nx-link-btn"
+                              style={{ color: own ? "#ffffff" : "var(--accent)" }}
+                              onClick={() => setEditingId(null)}
+                            >
+                              Cancel
+                            </button>
                           </form>
                         ) : (
                           <div>
                             {m.body}
-                            {m.edited_at && <small style={s.edited}> (edited)</small>}
+                            {m.edited_at && (
+                              <small style={{ opacity: 0.72, fontSize: 11.5 }}> (edited)</small>
+                            )}
                           </div>
                         )}
 
                         {reactionsList.length > 0 && (
-                          <div style={s.reactionsRow}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 4 }}>
                             {reactionsList.map((r) => (
                               <button
                                 key={r.emoji}
                                 type="button"
-                                style={{ ...s.reactionPill, ...(r.mine ? s.reactionMine : {}) }}
+                                className={`nx-reaction-pill ${r.mine ? "is-mine" : ""}`}
                                 onClick={() => toggleReaction(m, r.emoji)}
                               >
                                 {r.emoji} {r.count}
@@ -1848,12 +2292,23 @@ export default function App() {
                         )}
 
                         {reactionPickerId === m.id && (
-                          <div style={s.emojiPicker}>
+                          <div
+                            style={{
+                              display: "inline-flex",
+                              gap: 4,
+                              marginTop: 4,
+                              background: "var(--surface)",
+                              border: "1px solid var(--ring)",
+                              borderRadius: 999,
+                              padding: "3px 8px",
+                              width: "fit-content",
+                            }}
+                          >
                             {QUICK_EMOJIS.map((em) => (
                               <button
                                 key={em}
                                 type="button"
-                                style={s.emojiBtn}
+                                style={{ background: "transparent", border: 0, cursor: "pointer", fontSize: 16, padding: "2px 4px" }}
                                 onClick={() => toggleReaction(m, em)}
                               >
                                 {em}
@@ -1863,24 +2318,28 @@ export default function App() {
                         )}
 
                         {editingId !== m.id && (
-                          <div style={s.actions}>
+                          <div className="nx-msg-actions">
                             <button
                               type="button"
-                              style={s.act}
+                              className="nx-act-btn"
                               onClick={() => setReactionPickerId((cur) => (cur === m.id ? null : m.id))}
                             >
-                              😊+
+                              React
                             </button>
                             {isChannelAdmin && (
-                              <button type="button" style={s.act} onClick={() => togglePin(m)}>
+                              <button type="button" className="nx-act-btn" onClick={() => togglePin(m)}>
                                 {isPinned ? "Unpin" : "Pin"}
                               </button>
                             )}
                             {own && !m.file && (
-                              <button type="button" style={s.act} onClick={() => startEdit(m)}>Edit</button>
+                              <button type="button" className="nx-act-btn" onClick={() => startEdit(m)}>
+                                Edit
+                              </button>
                             )}
                             {own && (
-                              <button type="button" style={s.act} onClick={() => removeMessage(m)}>Delete</button>
+                              <button type="button" className="nx-act-btn" onClick={() => removeMessage(m)}>
+                                Delete
+                              </button>
                             )}
                           </div>
                         )}
@@ -1890,139 +2349,54 @@ export default function App() {
                 })}
                 <div ref={bottomRef} />
               </div>
-              {dragging && <div style={s.dropOverlay}>Drop files to upload (5 MB each)</div>}
+              {dragging && <div className="nx-drop-overlay">Drop files to upload (5 MB max)</div>}
             </div>
 
             {channel && typingIds.length > 0 && (
-              <div style={s.typing}>
+              <div style={{ padding: "4px 24px", fontSize: 12.5, color: "var(--muted)" }}>
                 {typingIds.map((id) => nameOf(id) || "Someone").join(", ")}{" "}
                 {typingIds.length > 1 ? "are" : "is"} typing…
               </div>
             )}
 
             {progress && (
-              <div style={s.progressWrap}>
-                <small>Uploading {progress.name} · {progress.pct}%</small>
-                <div style={s.progressTrack}>
-                  <div style={{ ...s.progressBar, width: `${progress.pct}%` }} />
+              <div style={{ padding: "6px 24px", fontSize: 12.5, color: "var(--muted)" }}>
+                <div>Uploading {progress.name} · {progress.pct}%</div>
+                <div style={{ height: 5, borderRadius: 999, background: "var(--ring)", marginTop: 4, overflow: "hidden" }}>
+                  <div style={{ height: "100%", width: `${progress.pct}%`, background: "var(--accent)", transition: "width 0.15s" }} />
                 </div>
               </div>
             )}
 
             {channel && (
-              <form onSubmit={sendMessage} style={s.composer}>
-                <label style={{ ...s.link, alignSelf: "center" }}>
-                  📎 Attach
-                  <input type="file" multiple hidden onChange={pickFiles} />
-                </label>
-                <input style={s.input} placeholder={`Message #${channel.name}`} value={draft}
-                  onChange={onDraftChange} onPaste={onPaste} />
-                <button style={s.button}>Send</button>
-              </form>
+              <div className="nx-composer-shell">
+                <div className="nx-composer-bezel">
+                  <form onSubmit={sendMessage} className="nx-composer">
+                    <label
+                      className="nx-icon-btn"
+                      title="Attach file"
+                      style={{ color: "var(--muted)", cursor: "pointer" }}
+                    >
+                      <PaperclipIcon size={16} />
+                      <input type="file" multiple hidden onChange={pickFiles} />
+                    </label>
+                    <input
+                      className="nx-composer-input"
+                      placeholder={`Message #${channel.name}`}
+                      value={draft}
+                      onChange={onDraftChange}
+                      onPaste={onPaste}
+                    />
+                    <button className="nx-btn-sm">
+                      Send <ArrowRightIcon size={13} />
+                    </button>
+                  </form>
+                </div>
+              </div>
             )}
           </>
         )}
       </main>
     </div>
   );
-}
-
-// One knob for the whole UI size. 1 = the exact screenshot size, 0.7 = about 30% smaller.
-const Z = 0.7;
-
-const themes = {
-  light: {
-    bg: "#ffffff", text: "#14302d", side: "#14302d", sideText: "#eaf3f0", sideMuted: "#9bc2b8",
-    centerBg: "#14302d", card: "#ffffff", msg: "#f1f5f3", ownMsg: "#1b665c", ownText: "#ffffff",
-    border: "#e3e9e7", inputBorder: "#d3dcd9", inputBg: "#ffffff", muted: "#6b8179", link: "#1b665c",
-    noticeBg: "#fdecea", noticeText: "#8a1c12", error: "#b42318",
-  },
-  dark: {
-    bg: "#101c1a", text: "#e6efec", side: "#0a1311", sideText: "#e6efec", sideMuted: "#7fa59c",
-    centerBg: "#0a1311", card: "#15241f", msg: "#1a2b28", ownMsg: "#1b665c", ownText: "#ffffff",
-    border: "#253a36", inputBorder: "#2f4a45", inputBg: "#142320", muted: "#8fa8a1", link: "#6fd0bf",
-    noticeBg: "#3a1a17", noticeText: "#ffb4a8", error: "#ff8a7a",
-  },
-};
-
-function makeStyles(t, mobile) {
-  return {
-    center: { minHeight: "100vh", display: "grid", placeItems: "center", background: t.centerBg, color: t.text },
-    loginCard: { zoom: Z, display: "grid", gap: 18, width: 488, maxWidth: "92%", boxSizing: "border-box", padding: "48px 44px", background: t.card, color: t.text, borderRadius: 18 },
-    authBtn: { padding: "17px 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
-    googleWrap: { display: "grid", justifyItems: "center", minHeight: 44 },
-    app: { zoom: Z, position: "relative", overflow: "hidden", display: "flex", height: `${100 / Z}vh`, color: t.text, background: t.bg },
-    backdrop: { position: "absolute", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 19 },
-    sidebar: {
-      width: 398, maxWidth: "88%", flexShrink: 0, background: t.side, color: t.sideText, padding: 14,
-      overflowY: "auto", display: "flex", flexDirection: "column", gap: 8,
-      ...(mobile ? { position: "absolute", top: 0, bottom: 0, left: 0, zIndex: 20, boxShadow: "0 0 40px rgba(0,0,0,0.5)" } : {}),
-    },
-    sideHead: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 34, fontWeight: 700, lineHeight: 1.1, marginBottom: 4 },
-    me: { margin: 0, fontSize: 17, color: t.sideMuted, wordBreak: "break-word" },
-    label: { margin: "20px 0 0", fontSize: 18, fontWeight: 600, color: t.sideMuted },
-    item: { textAlign: "left", background: "transparent", color: t.sideText, border: 0, padding: "11px 15px", borderRadius: 12, cursor: "pointer", fontSize: 23, lineHeight: 1.2 },
-    active: { background: "#e8a33d", color: "#1b1608", fontWeight: 700 },
-    row: { display: "flex", gap: 9, marginTop: 5 },
-    small: { flex: 1, minWidth: 0, padding: "17px 18px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
-    smallBtn: { padding: "0 22px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
-    main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, background: t.bg },
-    header: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "20px 32px", borderBottom: `1px solid ${t.border}`, fontSize: 22 },
-    headLeft: { display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 },
-    headRight: { display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", justifyContent: "flex-end" },
-    search: { padding: "10px 14px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18, width: 240, maxWidth: "40vw" },
-    empty: { margin: 0, color: t.muted, fontSize: 22 },
-    messagesWrap: { flex: 1, position: "relative", display: "flex", flexDirection: "column", minHeight: 0 },
-    messages: { flex: 1, overflowY: "auto", padding: "28px 32px", display: "flex", flexDirection: "column", gap: 14 },
-    daySep: { alignSelf: "center", color: t.muted, fontSize: 16, fontWeight: 600, margin: "6px 0" },
-    message: { alignSelf: "flex-start", maxWidth: mobile ? "88%" : 700, background: t.msg, color: t.text, padding: "12px 18px", borderRadius: 14, fontSize: 21, lineHeight: 1.45, wordBreak: "break-word" },
-    ownMessage: { alignSelf: "flex-end", background: t.ownMsg, color: t.ownText },
-    sender: { display: "block", color: t.muted, fontWeight: 600, fontSize: 16 },
-    dropOverlay: { position: "absolute", inset: 12, display: "grid", placeItems: "center", background: "rgba(27,102,92,0.15)", border: "3px dashed #1b665c", borderRadius: 18, color: t.link, fontSize: 26, fontWeight: 700, pointerEvents: "none" },
-    progressWrap: { padding: "10px 32px 0", color: t.muted, fontSize: 16 },
-    progressTrack: { height: 8, borderRadius: 4, background: t.border, marginTop: 6, overflow: "hidden" },
-    progressBar: { height: "100%", background: "#1b665c", transition: "width 0.15s" },
-    composer: { display: "flex", gap: 10, padding: "16px 32px", borderTop: `1px solid ${t.border}` },
-    input: { flex: 1, padding: "17px 20px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
-    button: { padding: "0 26px", borderRadius: 12, border: 0, background: "#1b665c", color: "#ffffff", fontWeight: 700, fontSize: 21, cursor: "pointer" },
-    link: { background: "transparent", border: 0, color: t.link, cursor: "pointer", fontWeight: 600, fontSize: 18 },
-    error: { margin: 0, color: t.error, fontSize: 18 },
-    notice: { padding: "12px 32px", background: t.noticeBg, color: t.noticeText, fontSize: 18, cursor: "pointer" },
-    docTitle: { flex: 1, minWidth: 0, border: 0, boxShadow: "none", background: "transparent", color: t.text, fontSize: 22, fontWeight: 700 },
-    editor: { flex: 1, resize: "none", border: 0, outline: "none", padding: "28px 32px", fontFamily: "inherit", fontSize: 21, lineHeight: 1.5, color: t.text, background: t.bg },
-    badge: { marginLeft: 10, background: "#e8a33d", color: "#1b1608", borderRadius: 999, padding: "2px 10px", fontSize: 17, fontWeight: 700 },
-    membersBar: { display: "flex", flexWrap: "wrap", gap: 10, padding: "12px 32px", borderBottom: `1px solid ${t.border}`, background: t.msg },
-    memberChip: { display: "inline-flex", alignItems: "center", fontSize: 18, color: t.text, background: t.bg, border: `1px solid ${t.border}`, padding: "6px 14px", borderRadius: 999 },
-    actions: { display: "flex", gap: 14, marginTop: 4 },
-    act: { background: "transparent", border: 0, color: "inherit", opacity: 0.75, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
-    edited: { opacity: 0.7, fontSize: 15 },
-    typing: { padding: "6px 32px", color: t.muted, fontSize: 16 },
-    select: { padding: "0 14px", borderRadius: 12, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 21 },
-    board: { flex: 1, minHeight: 0, overflow: "auto", padding: "24px 32px", display: "flex", flexDirection: mobile ? "column" : "row", gap: 16, alignItems: mobile ? "stretch" : "flex-start" },
-    column: { flex: 1, minWidth: mobile ? 0 : 280, background: t.msg, borderRadius: 14, padding: 14, display: "grid", gap: 10, alignContent: "start" },
-    colHead: { fontSize: 19, fontWeight: 700, color: t.muted },
-    colEmpty: { fontSize: 17, color: t.muted },
-    card: { background: t.bg, border: `1px solid ${t.border}`, borderRadius: 12, padding: "12px 14px", fontSize: 20, display: "grid", gap: 8, wordBreak: "break-word" },
-    cardMeta: { display: "flex", alignItems: "center", gap: 12, fontSize: 16, color: t.muted },
-    chip: { color: "#ffffff", fontSize: 14, fontWeight: 700, padding: "2px 10px", borderRadius: 999, textTransform: "capitalize" },
-    cardActions: { display: "flex", flexWrap: "wrap", gap: 14 },
-    commentBox: { display: "grid", gap: 8, borderTop: `1px solid ${t.border}`, paddingTop: 10 },
-    comment: { display: "grid", gap: 2, fontSize: 18 },
-    topicSub: { color: t.muted, fontSize: 15, fontWeight: 400, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
-    panelBar: { display: "grid", gap: 10, padding: "14px 32px", borderBottom: `1px solid ${t.border}`, background: t.msg },
-    panelHead: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, fontSize: 18 },
-    membersWrap: { display: "flex", flexWrap: "wrap", gap: 10 },
-    chipActions: { display: "inline-flex", gap: 8, marginLeft: 10 },
-    chipBtn: { background: "transparent", border: 0, color: t.link, cursor: "pointer", fontSize: 15, fontWeight: 600, padding: 0 },
-    inlineForm: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" },
-    smallInput: { flex: 1, minWidth: 160, padding: "10px 14px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18 },
-    smallSelect: { padding: "10px 12px", borderRadius: 10, border: `1px solid ${t.inputBorder}`, background: t.inputBg, color: t.text, fontSize: 18 },
-    pinCard: { background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "10px 14px", fontSize: 18, display: "grid", gap: 4 },
-    loadMoreBtn: { alignSelf: "center", background: t.msg, color: t.link, border: `1px solid ${t.border}`, borderRadius: 999, padding: "8px 18px", fontSize: 16, fontWeight: 600, cursor: "pointer" },
-    reactionsRow: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 },
-    reactionPill: { background: "rgba(0,0,0,0.08)", color: "inherit", border: `1px solid ${t.border}`, borderRadius: 999, padding: "2px 10px", fontSize: 15, fontWeight: 600, cursor: "pointer" },
-    reactionMine: { background: "#e8a33d", color: "#1b1608", borderColor: "#e8a33d" },
-    emojiPicker: { display: "flex", gap: 6, marginTop: 6, background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "4px 8px", width: "fit-content" },
-    emojiBtn: { background: "transparent", border: 0, cursor: "pointer", fontSize: 20, padding: "2px 4px" },
-  };
 }

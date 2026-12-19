@@ -1,11 +1,16 @@
 import { useState } from "react";
+import { ArrowRightIcon, BoardIcon, PlusIcon } from "./Icons";
 
 const COLUMNS = [
   { key: "todo", label: "To do" },
   { key: "in_progress", label: "In progress" },
   { key: "done", label: "Done" },
 ];
-const PRIORITY_COLOR = { low: "#1b8a5a", medium: "#b7791f", high: "#b42318" };
+const PRIORITY_STYLE = {
+  low: { bg: "rgba(27, 138, 90, 0.14)", color: "#157a4f" },
+  medium: { bg: "rgba(229, 154, 46, 0.18)", color: "#9c630c" },
+  high: { bg: "rgba(198, 54, 44, 0.15)", color: "#b42318" },
+};
 
 function toDateInputValue(iso) {
   if (!iso) return "";
@@ -39,8 +44,6 @@ export default function ProjectBoard({
   onToggleComments,
   onAddComment,
   onFilterTasks,
-  s,
-  t,
 }) {
   const [newTask, setNewTask] = useState("");
   const [newPriority, setNewPriority] = useState("medium");
@@ -103,57 +106,83 @@ export default function ProjectBoard({
   const memberName = (uid) => {
     if (!uid) return null;
     if (uid === myId) return "You";
-    return workspaceMembers.find((m) => m.user_id === uid)?.display_name || nameOf(uid) || String(uid).slice(0, 6);
+    return (
+      workspaceMembers.find((m) => m.user_id === uid)?.display_name ||
+      nameOf(uid) ||
+      String(uid).slice(0, 6)
+    );
   };
 
   return (
     <>
-      <header style={s.header}>
-        <span style={s.headLeft}>
+      <header className="nx-header">
+        <span className="nx-head-left">
           {hamburger}
-          <strong>▦ {project.name}</strong>
+          <span className="nx-head-title">
+            <BoardIcon size={17} /> {project.name}
+          </span>
         </span>
-        <span style={s.headRight}>
-          <span style={{ color: t.muted, fontSize: 16 }}>{tasks.length} tasks</span>
+        <span className="nx-head-right">
+          <span className="nx-status-pill">{tasks.length} tasks</span>
         </span>
       </header>
 
-      {notice && <div style={s.notice} onClick={onClearNotice}>{notice}</div>}
+      {notice && (
+        <div className="nx-notice" onClick={onClearNotice}>
+          <span>{notice}</span>
+          <small>Dismiss</small>
+        </div>
+      )}
 
-      <form onSubmit={submitNewTask} style={{ ...s.composer, borderTop: 0, borderBottom: `1px solid ${t.border}`, flexWrap: "wrap" }}>
-        <input
-          style={{ ...s.input, minWidth: 200 }}
-          placeholder="New task title"
-          value={newTask}
-          onChange={(e) => setNewTask(e.target.value)}
-        />
-        <select style={s.select} value={newPriority} onChange={(e) => setNewPriority(e.target.value)}>
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-        </select>
-        <select style={s.select} value={newAssignee} onChange={(e) => setNewAssignee(e.target.value)}>
-          <option value="">Unassigned</option>
-          {workspaceMembers.map((m) => (
-            <option key={m.user_id} value={m.user_id}>
-              {m.display_name}
-            </option>
-          ))}
-        </select>
-        <input
-          style={s.select}
-          type="date"
-          title="Due date"
-          value={newDue}
-          onChange={(e) => setNewDue(e.target.value)}
-        />
-        <button style={s.button}>Add task</button>
-      </form>
-
-      <div style={{ ...s.panelBar, padding: "10px 32px" }}>
-        <div style={s.inlineForm}>
+      <div className="nx-panel-bar" style={{ gap: 10 }}>
+        <form
+          onSubmit={submitNewTask}
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+        >
           <input
-            style={s.smallInput}
+            className="nx-input-sm"
+            style={{ flex: 1, minWidth: 200 }}
+            placeholder="New task title…"
+            value={newTask}
+            onChange={(e) => setNewTask(e.target.value)}
+          />
+          <select
+            className="nx-select-sm"
+            value={newPriority}
+            onChange={(e) => setNewPriority(e.target.value)}
+          >
+            <option value="low">Low priority</option>
+            <option value="medium">Medium priority</option>
+            <option value="high">High priority</option>
+          </select>
+          <select
+            className="nx-select-sm"
+            value={newAssignee}
+            onChange={(e) => setNewAssignee(e.target.value)}
+          >
+            <option value="">Unassigned</option>
+            {workspaceMembers.map((m) => (
+              <option key={m.user_id} value={m.user_id}>
+                {m.display_name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="nx-input-sm"
+            type="date"
+            title="Due date"
+            value={newDue}
+            onChange={(e) => setNewDue(e.target.value)}
+          />
+          <button className="nx-btn-sm">
+            <PlusIcon size={14} /> Add task
+          </button>
+        </form>
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            className="nx-input-sm"
+            style={{ flex: 1, minWidth: 160 }}
             placeholder="Filter tasks…"
             value={filterQ}
             onChange={(e) => {
@@ -162,7 +191,7 @@ export default function ProjectBoard({
             }}
           />
           <select
-            style={s.smallSelect}
+            className="nx-select-sm"
             value={filterPriority}
             onChange={(e) => {
               setFilterPriority(e.target.value);
@@ -175,7 +204,7 @@ export default function ProjectBoard({
             <option value="high">High</option>
           </select>
           <select
-            style={s.smallSelect}
+            className="nx-select-sm"
             value={filterAssignee}
             onChange={(e) => {
               setFilterAssignee(e.target.value);
@@ -192,7 +221,7 @@ export default function ProjectBoard({
           {(filterQ || filterPriority || filterAssignee) && (
             <button
               type="button"
-              style={s.link}
+              className="nx-link-btn"
               onClick={() => {
                 setFilterQ("");
                 setFilterPriority("");
@@ -200,130 +229,190 @@ export default function ProjectBoard({
                 applyFilters("", "", "");
               }}
             >
-              Clear
+              Reset
             </button>
           )}
         </div>
       </div>
 
-      <div style={s.board}>
+      <div className="nx-board">
         {COLUMNS.map((col) => {
           const colTasks = tasks.filter((x) => x.status === col.key);
           return (
-            <div key={col.key} style={s.column}>
-              <div style={s.colHead}>{col.label} · {colTasks.length}</div>
-              {colTasks.length === 0 && <div style={s.colEmpty}>Nothing here</div>}
-              {colTasks.map((task) => {
-                const overdue =
-                  task.due_at && task.status !== "done" && new Date(task.due_at) < new Date();
-                return (
-                  <div key={task.id} style={s.card}>
-                    {editingTaskId === task.id ? (
-                      <form onSubmit={(e) => saveTaskEdit(e, task)} style={{ display: "grid", gap: 8 }}>
-                        <input
-                          style={s.smallInput}
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          required
-                        />
-                        <div style={s.inlineForm}>
-                          <select
-                            style={s.smallSelect}
-                            value={editPriority}
-                            onChange={(e) => setEditPriority(e.target.value)}
-                          >
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                          </select>
-                          <select
-                            style={s.smallSelect}
-                            value={editAssignee}
-                            onChange={(e) => setEditAssignee(e.target.value)}
-                          >
-                            <option value="">Unassigned</option>
-                            {workspaceMembers.map((m) => (
-                              <option key={m.user_id} value={m.user_id}>
-                                {m.display_name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <input
-                          style={s.smallInput}
-                          type="date"
-                          value={editDue}
-                          onChange={(e) => setEditDue(e.target.value)}
-                        />
-                        <div style={s.inlineForm}>
-                          <button style={s.smallBtn}>Save</button>
-                          <button type="button" style={s.link} onClick={() => setEditingTaskId(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <>
-                        <div style={{ fontWeight: 600 }}>{task.title}</div>
-                        <div style={s.cardMeta}>
-                          <span style={{ ...s.chip, background: PRIORITY_COLOR[task.priority] || t.muted }}>
-                            {task.priority}
-                          </span>
-                          {task.assignee_id && <span>👤 {memberName(task.assignee_id)}</span>}
-                          {task.due_at && (
-                            <span style={overdue ? { color: t.error, fontWeight: 600 } : undefined}>
-                              Due {dayOf(task.due_at)}
-                            </span>
-                          )}
-                        </div>
-                        <div style={s.cardActions}>
-                          {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
-                            <button
-                              key={c.key}
-                              style={{ ...s.link, fontSize: 16 }}
-                              onClick={() => onUpdateTask(task.id, { status: c.key })}
-                            >
-                              → {c.label}
-                            </button>
-                          ))}
-                          <button style={{ ...s.link, fontSize: 16 }} onClick={() => startEdit(task)}>
-                            ✏️ Edit
-                          </button>
-                          <button style={{ ...s.link, fontSize: 16 }} onClick={() => onToggleComments(task)}>
-                            💬 Comments
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    {openTaskId === task.id && (
-                      <div style={s.commentBox}>
-                        {comments.length === 0 && <div style={s.colEmpty}>No comments yet</div>}
-                        {comments.map((c) => (
-                          <div key={c.id} style={s.comment}>
-                            <small style={{ color: t.muted, fontWeight: 600 }}>
-                              {c.author_id === myId
-                                ? "You"
-                                : memberName(c.author_id)}
-                              {timeOf(c.created_at) && ` · ${timeOf(c.created_at)}`}
-                            </small>
-                            <div>{c.body}</div>
-                          </div>
-                        ))}
-                        <form onSubmit={(e) => onAddComment(e, task)} style={s.row}>
-                          <input
-                            style={s.small}
-                            placeholder="Write a comment"
-                            value={commentDraft}
-                            onChange={(e) => onCommentDraftChange(e.target.value)}
-                          />
-                          <button style={s.smallBtn}>Post</button>
-                        </form>
-                      </div>
-                    )}
+            <div key={col.key} className="nx-column-bezel">
+              <div className="nx-column">
+                <div className="nx-col-head">
+                  <span>{col.label}</span>
+                  <span className="nx-chip" style={{ padding: "1px 8px", fontSize: 11 }}>
+                    {colTasks.length}
+                  </span>
+                </div>
+                {colTasks.length === 0 && (
+                  <div style={{ fontSize: 13, color: "var(--muted)", padding: "8px 4px" }}>
+                    No tasks here
                   </div>
-                );
-              })}
+                )}
+                {colTasks.map((task) => {
+                  const overdue =
+                    task.due_at && task.status !== "done" && new Date(task.due_at) < new Date();
+                  const pStyle = PRIORITY_STYLE[task.priority] || PRIORITY_STYLE.medium;
+                  return (
+                    <div key={task.id} className="nx-task-card">
+                      {editingTaskId === task.id ? (
+                        <form onSubmit={(e) => saveTaskEdit(e, task)} style={{ display: "grid", gap: 8 }}>
+                          <input
+                            className="nx-input-sm"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            required
+                          />
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <select
+                              className="nx-select-sm"
+                              style={{ flex: 1 }}
+                              value={editPriority}
+                              onChange={(e) => setEditPriority(e.target.value)}
+                            >
+                              <option value="low">Low</option>
+                              <option value="medium">Medium</option>
+                              <option value="high">High</option>
+                            </select>
+                            <select
+                              className="nx-select-sm"
+                              style={{ flex: 1 }}
+                              value={editAssignee}
+                              onChange={(e) => setEditAssignee(e.target.value)}
+                            >
+                              <option value="">Unassigned</option>
+                              {workspaceMembers.map((m) => (
+                                <option key={m.user_id} value={m.user_id}>
+                                  {m.display_name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            className="nx-input-sm"
+                            type="date"
+                            value={editDue}
+                            onChange={(e) => setEditDue(e.target.value)}
+                          />
+                          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                            <button className="nx-btn-sm">Save</button>
+                            <button
+                              type="button"
+                              className="nx-link-btn"
+                              onClick={() => setEditingTaskId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div style={{ fontWeight: 600, fontSize: 14 }}>{task.title}</div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                            <span
+                              style={{
+                                background: pStyle.bg,
+                                color: pStyle.color,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                textTransform: "capitalize",
+                              }}
+                            >
+                              {task.priority}
+                            </span>
+                            {task.assignee_id && (
+                              <span className="nx-chip" style={{ padding: "2px 8px", fontSize: 11.5 }}>
+                                {memberName(task.assignee_id)}
+                              </span>
+                            )}
+                            {task.due_at && (
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: overdue ? "var(--danger)" : "var(--muted)",
+                                  fontWeight: overdue ? 600 : 500,
+                                }}
+                              >
+                                Due {dayOf(task.due_at)}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, paddingTop: 2 }}>
+                            {COLUMNS.filter((c) => c.key !== task.status).map((c) => (
+                              <button
+                                key={c.key}
+                                type="button"
+                                className="nx-link-btn"
+                                style={{ fontSize: 12 }}
+                                onClick={() => onUpdateTask(task.id, { status: c.key })}
+                              >
+                                <ArrowRightIcon size={12} /> {c.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              className="nx-link-btn"
+                              style={{ fontSize: 12 }}
+                              onClick={() => startEdit(task)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="nx-link-btn"
+                              style={{ fontSize: 12 }}
+                              onClick={() => onToggleComments(task)}
+                            >
+                              Comments
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {openTaskId === task.id && (
+                        <div
+                          style={{
+                            borderTop: "1px solid var(--ring)",
+                            paddingTop: 8,
+                            display: "grid",
+                            gap: 8,
+                          }}
+                        >
+                          {comments.length === 0 && (
+                            <div style={{ fontSize: 12.5, color: "var(--muted)" }}>
+                              No comments yet
+                            </div>
+                          )}
+                          {comments.map((c) => (
+                            <div key={c.id} style={{ display: "grid", gap: 2, fontSize: 13 }}>
+                              <small style={{ color: "var(--muted)", fontWeight: 600 }}>
+                                {c.author_id === myId ? "You" : memberName(c.author_id)}
+                                {timeOf(c.created_at) && ` · ${timeOf(c.created_at)}`}
+                              </small>
+                              <div>{c.body}</div>
+                            </div>
+                          ))}
+                          <form onSubmit={(e) => onAddComment(e, task)} style={{ display: "flex", gap: 6 }}>
+                            <input
+                              className="nx-input-sm"
+                              style={{ flex: 1 }}
+                              placeholder="Write a comment…"
+                              value={commentDraft}
+                              onChange={(e) => onCommentDraftChange(e.target.value)}
+                            />
+                            <button className="nx-btn-sm">Post</button>
+                          </form>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           );
         })}

@@ -1,3 +1,5 @@
+import { UsersIcon } from "./Icons";
+
 export default function WorkspaceMembersPanel({
   workspace,
   members,
@@ -5,37 +7,39 @@ export default function WorkspaceMembersPanel({
   onChangeRole,
   onRemoveMember,
   onClose,
-  s,
-  t,
 }) {
-  const isWorkspaceAdmin = workspace?.role === "admin";
+  const isWorkspaceAdmin = workspace?.role === "admin" || workspace?.role === "owner";
 
   return (
-    <div style={s.panelBar}>
-      <div style={s.panelHead}>
-        <strong>👥 {workspace?.name} members ({members.length})</strong>
-        <button type="button" style={s.link} onClick={onClose}>Close</button>
+    <div className="nx-panel-bar">
+      <div className="nx-panel-head">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <UsersIcon /> {workspace?.name} members ({members.length})
+        </span>
+        <button type="button" className="nx-link-btn" onClick={onClose}>Close</button>
       </div>
-      <div style={s.membersWrap}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {members.map((m) => (
-          <span key={m.user_id} style={s.memberChip}>
+          <span key={m.user_id} className="nx-chip">
             <span>
               {m.display_name}
               {m.user_id === myId ? " (you)" : ""}
-              {m.role === "admin" ? " · admin" : ""}
+              {m.role !== "member" ? ` · ${m.role}` : ""}
             </span>
-            {isWorkspaceAdmin && m.user_id !== myId && (
-              <span style={s.chipActions}>
+            {isWorkspaceAdmin && m.user_id !== myId && m.role !== "owner" && (
+              <span style={{ display: "inline-flex", gap: 6, marginLeft: 4 }}>
                 <button
                   type="button"
-                  style={s.chipBtn}
+                  className="nx-link-btn"
+                  style={{ fontSize: 12 }}
                   onClick={() => onChangeRole(m.user_id, m.role === "admin" ? "member" : "admin")}
                 >
-                  {m.role === "admin" ? "↓ member" : "↑ admin"}
+                  {m.role === "admin" ? "Demote" : "Make admin"}
                 </button>
                 <button
                   type="button"
-                  style={{ ...s.chipBtn, color: t.error }}
+                  className="nx-link-btn"
+                  style={{ fontSize: 12, color: "var(--danger)" }}
                   onClick={() => onRemoveMember(m.user_id, m.display_name)}
                 >
                   Remove

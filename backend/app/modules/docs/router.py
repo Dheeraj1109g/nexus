@@ -1,8 +1,8 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.modules.ai.indexer import reindex_in_background
 from app.core.database import get_session
 from app.modules.auth.dependencies import get_current_user
@@ -37,15 +37,19 @@ def _http_error(exc: Exception) -> HTTPException:
 async def create(
     workspace_id: uuid.UUID,
     data: DocumentCreate,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        return await service.create_document(
+        doc = await service.create_document(
             session, workspace_id, user.id, data.title, data.content
         )
     except _ERRORS as exc:
         raise _http_error(exc)
+    if doc.content:
+        background_tasks.add_task(reindex_in_background, doc.id)
+    return doc
 
 
 @router.get("", response_model=list[DocumentSummary])
