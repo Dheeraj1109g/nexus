@@ -35,6 +35,7 @@ async def test_only_content_edits_trigger_reindex(monkeypatch):
             doc_id = (
                 await c.post(base, json={"title": "Plan", "content": "a"}, headers=headers)
             ).json()["id"]
+            calls.clear()  # ignore initial create-time index call
 
             content_edit = await c.patch(
                 f"{base}/{doc_id}", json={"content": "new text"}, headers=headers
